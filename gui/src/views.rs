@@ -1212,12 +1212,21 @@ fn draw_hd_aps(
                                 );
                                 ui.label(RichText::new(&ap.bssid).monospace().small().weak());
                                 ui.label(RichText::new(&ap.security).small());
-                                if ui.small_button("Track").clicked() {
-                                    let target = if !ap.ssid.is_empty() {
-                                        ap.ssid.clone()
-                                    } else {
-                                        ap.bssid.clone()
-                                    };
+                                let is_locked = ui_state.dist_kind == DistanceTargetKind::Wifi
+                                    && !ui_state.dist_target.is_empty()
+                                    && (ui_state.dist_target.eq_ignore_ascii_case(&ap.bssid)
+                                        || (!ap.ssid.is_empty()
+                                            && ui_state.dist_target.eq_ignore_ascii_case(&ap.ssid)));
+                                let btn_text = if is_locked {
+                                    RichText::new("Tracking ✓")
+                                        .strong()
+                                        .color(Color32::from_rgb(74, 222, 128))
+                                } else {
+                                    RichText::new("Track").color(Color32::from_rgb(56, 189, 248))
+                                };
+                                if ui.small_button(btn_text).clicked() {
+                                    // Lock by exact BSSID so mesh APs sharing an SSID don't jump!
+                                    let target = ap.bssid.clone();
                                     ui_state.dist_kind = DistanceTargetKind::Wifi;
                                     ui_state.dist_target = target.clone();
                                     worker.send(UiCommand::SetDistanceConfig {
@@ -1635,12 +1644,15 @@ fn draw_hd_distance(
     time_s: f64,
 ) {
     ui.horizontal(|ui| {
-        ui.heading(RichText::new("RF Proximity Radar & BLE Device Finder").size(22.0));
+        ui.heading(RichText::new("RF Proximity Radar & Wi-Fi / BLE Hunter").size(22.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Scan BLE 5").clicked() {
                 worker.send(UiCommand::ScanBle);
             }
-            if ui_state.dist_kind == DistanceTargetKind::Ble && !ui_state.dist_target.is_empty() {
+            if ui.button("Scan Wi-Fi").clicked() {
+                worker.send(UiCommand::ScanWifi);
+            }
+            if !ui_state.dist_target.is_empty() {
                 if ui.button("Unlock Target").clicked() {
                     ui_state.dist_kind = DistanceTargetKind::Auto;
                     ui_state.dist_target.clear();
@@ -1656,39 +1668,35 @@ fn draw_hd_distance(
     });
     ui.add_space(6.0);
 
-    // Quick BLE Target Lock Bar (pick any discovered BLE device to track exclusively!)
+    // Quick RF Target Lock Bar (lock onto any specific Wi-Fi AP by BSSID or BLE device by MAC!)
     card_frame().show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Track Specific BLE Device:");
-            let current_lbl = if ui_state.dist_kind == DistanceTargetKind::Ble
-                && !ui_state.dist_target.is_empty()
+            ui.strong("Hunt Target:");
+            if ui
+                .selectable_label(ui_state.dist_kind != DistanceTargetKind::Ble, "Wi-Fi AP")
+                .clicked()
             {
-                st.ble_devices
-                    .iter()
-                    .find(|d| d.addr.eq_ignore_ascii_case(&ui_state.dist_target))
-                    .map(|d| {
-                        let nm = if !d.name.is_empty() {
-                            d.name.as_str()
-                        } else if !d.vendor.is_empty() {
-                            d.vendor.as_str()
-                        } else {
-                            "<unnamed>"
-                        };
-                        format!("{nm} ({}) {} dBm", d.addr, d.rssi)
-                    })
-                    .unwrap_or_else(|| format!("Locked: {}", ui_state.dist_target))
-            } else {
-                "Select a BLE device (or Scan BLE 5)...".to_string()
-            };
+                if ui_state.dist_kind == DistanceTargetKind::Ble {
+                    ui_state.dist_kind = DistanceTargetKind::Wifi;
+                    ui_state.dist_target.clear();
+                }
+            }
+            if ui
+                .selectable_label(ui_state.dist_kind == DistanceTargetKind::Ble, "BLE 5")
+                .clicked()
+            {
+                if ui_state.dist_kind != DistanceTargetKind::Ble {
+                    ui_state.dist_kind = DistanceTargetKind::Ble;
+                    ui_state.dist_target.clear();
+                }
+            }
 
-            egui::ComboBox::from_id_salt("ble_tracker_combo")
-                .selected_text(current_lbl)
-                .width(340.0)
-                .show_ui(ui, |ui| {
-                    if st.ble_devices.is_empty() {
-                        ui.weak("No BLE devices scanned yet — click 'Scan BLE 5'");
-                    } else {
-                        for d in &st.ble_devices {
+            if ui_state.dist_kind == DistanceTargetKind::Ble {
+                let current_lbl = if !ui_state.dist_target.is_empty() {
+                    st.ble_devices
+                        .iter()
+                        .find(|d| d.addr.eq_ignore_ascii_case(&ui_state.dist_target))
+                        .map(|d| {
                             let nm = if !d.name.is_empty() {
                                 d.name.as_str()
                             } else if !d.vendor.is_empty() {
@@ -1696,25 +1704,101 @@ fn draw_hd_distance(
                             } else {
                                 "<unnamed>"
                             };
-                            let text = format!("{nm}  [{}]  {} dBm", d.addr, d.rssi);
-                            let selected = ui_state.dist_kind == DistanceTargetKind::Ble
-                                && ui_state.dist_target.eq_ignore_ascii_case(&d.addr);
-                            if ui.selectable_label(selected, text).clicked() {
-                                ui_state.dist_kind = DistanceTargetKind::Ble;
-                                ui_state.dist_target = d.addr.clone();
-                                worker.send(UiCommand::SetDistanceConfig {
-                                    kind: DistanceTargetKind::Ble,
-                                    target: d.addr.clone(),
-                                    env: ui_state.dist_env,
-                                    tx_power_1m_dbm: ui_state.dist_tx_p1m,
-                                });
-                                worker.send(UiCommand::SetView(DisplayView::Distance));
+                            format!("{nm} ({}) {} dBm", d.addr, d.rssi)
+                        })
+                        .unwrap_or_else(|| format!("Locked: {}", ui_state.dist_target))
+                } else {
+                    "Pick a BLE device (or Scan BLE 5)...".to_string()
+                };
+
+                egui::ComboBox::from_id_salt("ble_tracker_combo")
+                    .selected_text(current_lbl)
+                    .width(340.0)
+                    .show_ui(ui, |ui| {
+                        if st.ble_devices.is_empty() {
+                            ui.weak("No BLE devices scanned yet — click 'Scan BLE 5'");
+                        } else {
+                            for d in &st.ble_devices {
+                                let nm = if !d.name.is_empty() {
+                                    d.name.as_str()
+                                } else if !d.vendor.is_empty() {
+                                    d.vendor.as_str()
+                                } else {
+                                    "<unnamed>"
+                                };
+                                let text = format!("{nm}  [{}]  {} dBm", d.addr, d.rssi);
+                                let selected = ui_state.dist_target.eq_ignore_ascii_case(&d.addr);
+                                if ui.selectable_label(selected, text).clicked() {
+                                    ui_state.dist_kind = DistanceTargetKind::Ble;
+                                    ui_state.dist_target = d.addr.clone();
+                                    worker.send(UiCommand::SetDistanceConfig {
+                                        kind: DistanceTargetKind::Ble,
+                                        target: d.addr.clone(),
+                                        env: ui_state.dist_env,
+                                        tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                                    });
+                                    worker.send(UiCommand::SetView(DisplayView::Distance));
+                                }
                             }
                         }
-                    }
-                });
+                    });
+            } else {
+                let current_lbl = if !ui_state.dist_target.is_empty() {
+                    st.aps
+                        .iter()
+                        .find(|a| {
+                            a.bssid.eq_ignore_ascii_case(&ui_state.dist_target)
+                                || (!a.ssid.is_empty()
+                                    && a.ssid.eq_ignore_ascii_case(&ui_state.dist_target))
+                        })
+                        .map(|a| {
+                            let nm = if a.hidden || a.ssid.is_empty() {
+                                "<hidden>"
+                            } else {
+                                a.ssid.as_str()
+                            };
+                            format!("{nm} [{}] Ch{} {} dBm", a.bssid, a.channel, a.rssi)
+                        })
+                        .unwrap_or_else(|| format!("Locked: {}", ui_state.dist_target))
+                } else {
+                    "Pick a Wi-Fi AP to hunt (or Scan Wi-Fi)...".to_string()
+                };
 
-            if ui_state.dist_kind == DistanceTargetKind::Ble && !ui_state.dist_target.is_empty() {
+                egui::ComboBox::from_id_salt("wifi_tracker_combo")
+                    .selected_text(current_lbl)
+                    .width(340.0)
+                    .show_ui(ui, |ui| {
+                        if st.aps.is_empty() {
+                            ui.weak("No Wi-Fi APs scanned yet — click 'Scan Wi-Fi'");
+                        } else {
+                            for a in &st.aps {
+                                let nm = if a.hidden || a.ssid.is_empty() {
+                                    "<hidden>"
+                                } else {
+                                    a.ssid.as_str()
+                                };
+                                let text = format!(
+                                    "{nm}  [{}]  Ch{}  {} dBm",
+                                    a.bssid, a.channel, a.rssi
+                                );
+                                let selected = ui_state.dist_target.eq_ignore_ascii_case(&a.bssid);
+                                if ui.selectable_label(selected, text).clicked() {
+                                    ui_state.dist_kind = DistanceTargetKind::Wifi;
+                                    ui_state.dist_target = a.bssid.clone();
+                                    worker.send(UiCommand::SetDistanceConfig {
+                                        kind: DistanceTargetKind::Wifi,
+                                        target: a.bssid.clone(),
+                                        env: ui_state.dist_env,
+                                        tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                                    });
+                                    worker.send(UiCommand::SetView(DisplayView::Distance));
+                                }
+                            }
+                        }
+                    });
+            }
+
+            if !ui_state.dist_target.is_empty() {
                 ui.label(
                     RichText::new("● LOCKED")
                         .strong()
