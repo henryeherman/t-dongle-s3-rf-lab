@@ -344,6 +344,59 @@ def test_switch_via_escape_sequences(request: pytest.FixtureRequest) -> None:
         assert client.status().uptime_ms > 0
 
 
+def test_rpc_latency_and_sd_streaming_benchmark(
+    dongle: DongleClient, tmp_path
+) -> None:
+    """Benchmarks unary RPC latency and streaming microSD upload/readback."""
+    # 1. Unary RPC round-trip latency (guards against serial read stalls).
+    iters = 20
+    t0 = time.monotonic()
+    for _ in range(iters):
+        assert dongle.status().uptime_ms > 0
+    avg_ms = ((time.monotonic() - t0) / iters) * 1000.0
+    assert avg_ms < 10.0, f"RPC latency too high: {avg_ms:.2f} ms/RPC (expected < 10 ms)"
+
+    info = dongle.sd_info()
+    if not info.mounted:
+        pytest.skip("microSD card not mounted; skipping SD streaming benchmark")
+
+    # 2. Bidirectional streaming upload benchmark (64 KB binary payload).
+    payload_size = 64 * 1024
+    # Deterministic high-entropy pattern (includes HDLC escape bytes 0x7E/0x7D).
+    payload = bytes(((i * 131 + (i >> 8) * 17) & 0xFF) for i in range(payload_size))
+    local_file = tmp_path / "bench_64k.bin"
+    local_file.write_bytes(payload)
+    remote_path = "apps/_bench_64k.bin"
+
+    try:
+        t_up = time.monotonic()
+        written = dongle.sd_write(local_file, remote_path)
+        dt_up = time.monotonic() - t_up
+        assert written == payload_size
+        up_kbs = (payload_size / 1024.0) / max(dt_up, 1e-6)
+        assert up_kbs >= 50.0, (
+            f"Streaming SD upload too slow: {up_kbs:.1f} KB/s (expected >= 50 KB/s)"
+        )
+
+        # 3. Readback integrity + download throughput check.
+        t_dn = time.monotonic()
+        status, readback = dongle.sd_read(remote_path, timeout_s=15.0)
+        dt_dn = time.monotonic() - t_dn
+        assert status is Status.OK
+        assert readback == payload, "SD readback mismatch after streaming upload"
+        dn_kbs = (payload_size / 1024.0) / max(dt_dn, 1e-6)
+        print(
+            f"\n[benchmark] RPC={avg_ms:.2f} ms/call | "
+            f"SD upload={up_kbs:.1f} KB/s ({dt_up:.2f}s) | "
+            f"SD download={dn_kbs:.1f} KB/s ({dt_dn:.2f}s)"
+        )
+    finally:
+        try:
+            dongle.sd_delete(remote_path)
+        except Exception:
+            pass
+
+
 def test_reboot_to_bootloader(request: pytest.FixtureRequest) -> None:
     if not request.config.getoption("--run-bootrom"):
         pytest.skip("Pass --run-bootrom to test RebootToBootloader on hardware")

@@ -95,6 +95,15 @@ SdActionResult WriteSdFileChunk(std::string_view rel_path,
                                 const uint8_t* data,
                                 size_t len);
 
+// Sector-buffered streaming upload session under /SD: (used by Storage.UploadFile).
+SdActionResult BeginSdUpload(std::string_view rel_path);
+SdActionResult WriteSdUploadData(uint32_t offset,
+                                 const uint8_t* data,
+                                 size_t len,
+                                 uint32_t* total_written_out = nullptr);
+SdActionResult FinishSdUpload(uint32_t* total_written_out = nullptr);
+void AbortSdUpload();
+
 // Deletes a file under /SD: (refuses empty path or directory traversal).
 SdActionResult DeleteSdFile(std::string_view rel_path);
 

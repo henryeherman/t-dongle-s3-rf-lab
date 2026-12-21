@@ -11,3 +11,9 @@ zephyr_udc0: &usb_otg {
 		label = "T-Dongle USB CDC-ACM";
 	};
 };
+
+/* Cap 4-bit SDMMC at 20 MHz (upstream board DTS sets 52 MHz, which causes
+ * intermittent CRC -EIO errors on sustained writes over ESP32-S3 GPIO matrix). */
+&sdhc0 {
+	max-bus-freq = <20000000>;
+};

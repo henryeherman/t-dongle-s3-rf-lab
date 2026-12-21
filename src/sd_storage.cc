@@ -910,6 +910,180 @@ int ReadSdFile(
   return err;
 }
 
+// Shared sector-aligned upload session state (guarded by g_sd_mutex).
+namespace {
+
+fs_file_t g_up_file;
+bool g_up_open = false;
+uint32_t g_up_pos = 0;       // logical bytes accepted (written + buffered)
+size_t g_up_buf_len = 0;     // bytes currently buffered in g_up_buf
+char g_up_path[96] = {};
+// 1,024 B = 2 exact 512-byte FAT32 sectors, 4-byte aligned for ESP32 SDMMC DMA.
+alignas(4) uint8_t g_up_buf[1024];
+
+int FlushUploadBufLocked() {
+  if (!g_up_open || g_up_buf_len == 0) {
+    return 0;
+  }
+  const ssize_t n = fs_write(&g_up_file, g_up_buf, g_up_buf_len);
+  if (n != static_cast<ssize_t>(g_up_buf_len)) {
+    return (n < 0) ? static_cast<int>(n) : -EIO;
+  }
+  g_up_buf_len = 0;
+  return 0;
+}
+
+void CloseUploadLocked() {
+  if (g_up_open) {
+    (void)fs_close(&g_up_file);
+    g_up_open = false;
+  }
+  g_up_buf_len = 0;
+  g_up_pos = 0;
+  g_up_path[0] = '\0';
+}
+
+void EnsureParentDirsLocked(const char* full_path) {
+  char dir_path[96];
+  std::strncpy(dir_path, full_path, sizeof(dir_path) - 1);
+  dir_path[sizeof(dir_path) - 1] = '\0';
+  for (char* p = dir_path + std::strlen(kMountPoint) + 1; *p != '\0'; ++p) {
+    if (*p == '/') {
+      *p = '\0';
+      (void)fs_mkdir(dir_path);
+      *p = '/';
+    }
+  }
+}
+
+}  // namespace
+
+SdActionResult BeginSdUpload(std::string_view rel_path) {
+  SdActionResult res{};
+  if (rel_path.empty() || rel_path == "." || rel_path == "/") {
+    std::snprintf(res.message, sizeof(res.message), "Refusing empty path");
+    return res;
+  }
+  char full_path[96];
+  if (!BuildSafePath(rel_path, full_path, sizeof(full_path))) {
+    std::snprintf(res.message, sizeof(res.message), "Invalid path");
+    return res;
+  }
+
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  if (!g_status.mounted && !MountLocked()) {
+    std::snprintf(res.message, sizeof(res.message), "SD card not mounted");
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  CloseUploadLocked();
+  EnsureParentDirsLocked(full_path);
+  (void)fs_unlink(full_path);
+
+  fs_file_t_init(&g_up_file);
+  const int rc = fs_open(&g_up_file, full_path, FS_O_CREATE | FS_O_WRITE);
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "Open failed (%d)", rc);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  std::strncpy(g_up_path, full_path, sizeof(g_up_path) - 1);
+  g_up_path[sizeof(g_up_path) - 1] = '\0';
+  g_up_open = true;
+  g_up_pos = 0;
+  g_up_buf_len = 0;
+
+  res.ok = true;
+  std::snprintf(res.message, sizeof(res.message), "Upload started");
+  k_mutex_unlock(&g_sd_mutex);
+  return res;
+}
+
+SdActionResult WriteSdUploadData(uint32_t offset,
+                                 const uint8_t* data,
+                                 size_t len,
+                                 uint32_t* total_written_out) {
+  SdActionResult res{};
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  if (!g_up_open) {
+    std::snprintf(res.message, sizeof(res.message), "No active SD upload");
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  if (offset != g_up_pos) {
+    std::snprintf(res.message, sizeof(res.message),
+                  "Offset mismatch (got %u, want %u)",
+                  unsigned(offset), unsigned(g_up_pos));
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  size_t src_off = 0;
+  while (src_off < len) {
+    const size_t space = sizeof(g_up_buf) - g_up_buf_len;
+    const size_t take = std::min(space, len - src_off);
+    std::memcpy(g_up_buf + g_up_buf_len, data + src_off, take);
+    g_up_buf_len += take;
+    src_off += take;
+    g_up_pos += static_cast<uint32_t>(take);
+
+    if (g_up_buf_len == sizeof(g_up_buf)) {
+      const int rc = FlushUploadBufLocked();
+      if (rc != 0) {
+        CloseUploadLocked();
+        std::snprintf(res.message, sizeof(res.message), "Write failed (%d)", rc);
+        k_mutex_unlock(&g_sd_mutex);
+        return res;
+      }
+    }
+  }
+
+  if (total_written_out != nullptr) {
+    *total_written_out = g_up_pos;
+  }
+  res.ok = true;
+  std::snprintf(res.message, sizeof(res.message), "OK");
+  k_mutex_unlock(&g_sd_mutex);
+  return res;
+}
+
+SdActionResult FinishSdUpload(uint32_t* total_written_out) {
+  SdActionResult res{};
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  if (!g_up_open) {
+    std::snprintf(res.message, sizeof(res.message), "No active SD upload");
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  const uint32_t final_bytes = g_up_pos;
+  const int rc = FlushUploadBufLocked();
+  if (rc == 0) {
+    (void)fs_sync(&g_up_file);
+  }
+  CloseUploadLocked();
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "Flush failed (%d)", rc);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  RefreshCapacityLocked();
+  if (total_written_out != nullptr) {
+    *total_written_out = final_bytes;
+  }
+  res.ok = true;
+  std::snprintf(res.message, sizeof(res.message), "Uploaded %u B",
+                unsigned(final_bytes));
+  k_mutex_unlock(&g_sd_mutex);
+  return res;
+}
+
+void AbortSdUpload() {
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  CloseUploadLocked();
+  k_mutex_unlock(&g_sd_mutex);
+}
+
 SdActionResult WriteSdFileChunk(std::string_view rel_path,
                                 uint32_t offset,
                                 const uint8_t* data,
@@ -932,62 +1106,60 @@ SdActionResult WriteSdFileChunk(std::string_view rel_path,
     return res;
   }
 
-  static fs_file_t s_up_file;
-  static bool s_up_open = false;
-  static char s_up_path[96] = {};
-  alignas(4) static uint8_t s_dma_buf[256];
-
   if (offset == 0) {
-    if (s_up_open) {
-      fs_close(&s_up_file);
-      s_up_open = false;
-    }
-    // Ensure any intermediate parent directories exist when creating a file.
-    char dir_path[96];
-    std::strncpy(dir_path, full_path, sizeof(dir_path) - 1);
-    dir_path[sizeof(dir_path) - 1] = '\0';
-    for (char* p = dir_path + std::strlen(kMountPoint) + 1; *p != '\0'; ++p) {
-      if (*p == '/') {
-        *p = '\0';
-        (void)fs_mkdir(dir_path);
-        *p = '/';
-      }
-    }
+    CloseUploadLocked();
+    EnsureParentDirsLocked(full_path);
     (void)fs_unlink(full_path);
 
-    fs_file_t_init(&s_up_file);
-    const int rc = fs_open(&s_up_file, full_path, FS_O_CREATE | FS_O_WRITE);
+    fs_file_t_init(&g_up_file);
+    const int rc = fs_open(&g_up_file, full_path, FS_O_CREATE | FS_O_WRITE);
     if (rc != 0) {
       std::snprintf(res.message, sizeof(res.message), "Open failed (%d)", rc);
       k_mutex_unlock(&g_sd_mutex);
       return res;
     }
-    std::strncpy(s_up_path, full_path, sizeof(s_up_path) - 1);
-    s_up_path[sizeof(s_up_path) - 1] = '\0';
-    s_up_open = true;
-  } else if (!s_up_open || std::strcmp(s_up_path, full_path) != 0) {
-    std::snprintf(res.message, sizeof(res.message), "No active upload for path");
-    k_mutex_unlock(&g_sd_mutex);
-    return res;
+    std::strncpy(g_up_path, full_path, sizeof(g_up_path) - 1);
+    g_up_path[sizeof(g_up_path) - 1] = '\0';
+    g_up_open = true;
+    g_up_pos = 0;
+    g_up_buf_len = 0;
+  } else if (!g_up_open || std::strcmp(g_up_path, full_path) != 0) {
+    CloseUploadLocked();
+    fs_file_t_init(&g_up_file);
+    const int rc = fs_open(&g_up_file, full_path, FS_O_CREATE | FS_O_READ | FS_O_WRITE);
+    if (rc != 0) {
+      std::snprintf(res.message, sizeof(res.message), "Reopen failed (%d)", rc);
+      k_mutex_unlock(&g_sd_mutex);
+      return res;
+    }
+    std::strncpy(g_up_path, full_path, sizeof(g_up_path) - 1);
+    g_up_path[sizeof(g_up_path) - 1] = '\0';
+    g_up_open = true;
+    g_up_pos = UINT32_MAX;
+    g_up_buf_len = 0;
   }
 
   if (len > 0) {
-    const size_t nbytes = std::min<size_t>(len, sizeof(s_dma_buf));
-    std::memcpy(s_dma_buf, data, nbytes);
-    const ssize_t n = fs_write(&s_up_file, s_dma_buf, nbytes);
+    if (offset != g_up_pos) {
+      (void)FlushUploadBufLocked();
+      (void)fs_seek(&g_up_file, offset, FS_SEEK_SET);
+      g_up_pos = offset;
+    }
+    const size_t nbytes = std::min<size_t>(len, 256);
+    std::memcpy(g_up_buf, data, nbytes);
+    const ssize_t n = fs_write(&g_up_file, g_up_buf, nbytes);
     if (n != static_cast<ssize_t>(nbytes)) {
-      fs_close(&s_up_file);
-      s_up_open = false;
+      CloseUploadLocked();
       std::snprintf(res.message, sizeof(res.message), "Write failed (%d)", int(n));
       k_mutex_unlock(&g_sd_mutex);
       return res;
     }
+    g_up_pos += static_cast<uint32_t>(nbytes);
   }
 
   // Final chunk (< 256 bytes, including a 0-byte EOF marker) closes the file.
-  if (len < sizeof(s_dma_buf)) {
-    fs_close(&s_up_file);
-    s_up_open = false;
+  if (len < 256) {
+    CloseUploadLocked();
     RefreshCapacityLocked();
   }
 

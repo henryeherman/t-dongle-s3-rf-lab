@@ -272,6 +272,21 @@ message SdWriteChunkRequest {
   bytes data = 3;
 }
 
+message SdUploadChunk {
+  // Required on the first chunk (offset == 0); optional on subsequent chunks.
+  string path = 1;
+  uint32 offset = 2;
+  bytes data = 3;
+  bool eof = 4;
+}
+
+message SdUploadAck {
+  bool ok = 1;
+  uint32 bytes_written = 2;
+  uint32 window_bytes = 3;
+  string message = 4;
+}
+
 message SdActionResponse {
   bool ok = 1;
   string message = 2;
@@ -289,6 +304,7 @@ service Storage {
   rpc ListFiles(SdPathRequest) returns (stream SdFileEntry);
   rpc ReadFile(SdPathRequest) returns (stream SdFileChunk);
   rpc WriteFileChunk(SdWriteChunkRequest) returns (SdActionResponse);
+  rpc UploadFile(stream SdUploadChunk) returns (stream SdUploadAck);
   rpc DeleteFile(SdPathRequest) returns (SdActionResponse);
   // Safely unmounts /SD: and reboots into composite USB Mass Storage + CDC-ACM RPC mode.
   rpc EnterUsbDriveMode(Empty) returns (SdActionResponse);
@@ -300,6 +316,7 @@ service Storage {
   rpc ApplySdUpdate(SdPathRequest) returns (OtaResponse);
   rpc OtaBegin(OtaBeginRequest) returns (OtaResponse);
   rpc OtaWriteChunk(OtaChunkRequest) returns (OtaResponse);
+  rpc OtaUpload(stream OtaChunkRequest) returns (stream OtaResponse);
   rpc OtaFinish(OtaFinishRequest) returns (OtaResponse);
   rpc OtaAbort(Empty) returns (OtaResponse);
 }

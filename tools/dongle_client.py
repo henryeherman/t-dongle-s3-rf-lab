@@ -123,13 +123,17 @@ class DongleClient:
         self._serial = serial.Serial(
             self.port,
             baudrate=baudrate,
-            timeout=0.1,
+            timeout=0,
+            write_timeout=2.0,
             dsrdtr=False,
             rtscts=False,
         )
         self._serial.reset_input_buffer()
 
-        self._reader = stream_readers.SerialReader(self._serial, 4096)
+        # SelectableReader blocks in select() until bytes arrive, then
+        # timeout=0 reads whatever is ready immediately (eliminates the
+        # 100 ms per-packet stall from pyserial.read(4096) with timeout=0.1).
+        self._reader = stream_readers.SelectableReader(self._serial, 4096)
         self._hdlc = pw_hdlc.rpc.HdlcRpcClient(
             self._reader,
             [dongle_pb2],
@@ -420,24 +424,151 @@ class DongleClient:
         self,
         local_path: str | pathlib.Path,
         remote_path: str,
-        chunk_size: int = 256,
+        chunk_size: int = 384,
         progress_cb: Callable[[int, int], None] | None = None,
+        window_bytes: int = 1536,
     ) -> int:
         data = pathlib.Path(local_path).read_bytes()
         total = len(data)
+
+        # Fast path: Pigweed bidirectional sliding-window streaming (Storage.UploadFile).
+        if hasattr(self.storage, "UploadFile"):
+            cond = threading.Condition()
+            state: dict[str, object] = {
+                "acked": 0,
+                "window": window_bytes,
+                "done": False,
+                "status": None,
+                "error": None,
+            }
+
+            def on_next(_call, ack) -> None:
+                with cond:
+                    if not ack.ok:
+                        state["error"] = ack.message or "UploadFile failed"
+                    else:
+                        state["acked"] = max(int(state["acked"]), int(ack.bytes_written))
+                        if ack.window_bytes > 0:
+                            state["window"] = int(ack.window_bytes)
+                    cond.notify_all()
+
+            def on_completed(_call, status: Status) -> None:
+                with cond:
+                    state["status"] = status
+                    state["done"] = True
+                    cond.notify_all()
+
+            def on_error(_call, status: Status) -> None:
+                with cond:
+                    state["status"] = status
+                    state["error"] = f"RPC error: {status}"
+                    state["done"] = True
+                    cond.notify_all()
+
+            call = self.storage.UploadFile.invoke(
+                on_next=on_next, on_completed=on_completed, on_error=on_error
+            )
+            offset = 0
+            fallback = False
+            try:
+                while True:
+                    with cond:
+                        while (
+                            not state["done"]
+                            and state["error"] is None
+                            and (offset - int(state["acked"])) >= int(state["window"])
+                        ):
+                            if not cond.wait(timeout=10.0):
+                                raise TimeoutError(
+                                    f"UploadFile({remote_path}@{offset}) stalled waiting for ACK"
+                                )
+                        if state["status"] is Status.UNIMPLEMENTED:
+                            fallback = True
+                            break
+                        if state["error"] is not None:
+                            raise RuntimeError(
+                                f"UploadFile({remote_path}@{offset}) failed: {state['error']}"
+                            )
+                        if state["done"]:
+                            raise RuntimeError(
+                                f"UploadFile({remote_path}@{offset}) closed early: {state['status']}"
+                            )
+
+                    chunk = data[offset : offset + chunk_size]
+                    is_eof = (offset + len(chunk)) >= total
+                    req_kwargs: dict[str, object] = {
+                        "offset": offset,
+                        "data": chunk,
+                        "eof": is_eof,
+                    }
+                    if offset == 0:
+                        req_kwargs["path"] = remote_path
+                    call.send(**req_kwargs)
+                    offset += len(chunk)
+                    if progress_cb is not None:
+                        progress_cb(offset, total)
+                    if is_eof:
+                        break
+
+                if not fallback:
+                    with cond:
+                        while not state["done"]:
+                            if not cond.wait(timeout=15.0):
+                                raise TimeoutError(
+                                    f"UploadFile({remote_path}) timed out waiting for final ACK"
+                                )
+                        if state["status"] is Status.UNIMPLEMENTED:
+                            fallback = True
+                        elif state["error"] is not None:
+                            raise RuntimeError(
+                                f"UploadFile({remote_path}) failed: {state['error']}"
+                            )
+                        elif state["status"] is not Status.OK:
+                            raise RuntimeError(
+                                f"UploadFile({remote_path}) failed: {state['status']}"
+                            )
+                    if not fallback:
+                        return total
+            except Exception:
+                try:
+                    call.cancel()
+                except Exception:
+                    pass
+                if not fallback:
+                    raise
+
+        # Legacy fallback: unary WriteFileChunk (256 B chunks).
+        legacy_chunk = min(chunk_size, 256)
         offset = 0
         while True:
-            chunk = data[offset : offset + chunk_size]
-            res = self.storage.WriteFileChunk(
-                path=remote_path, offset=offset, data=chunk, pw_rpc_timeout_s=5.0
-            )
-            if res.status is not Status.OK or not res.response.ok:
-                msg = res.response.message if res.status is Status.OK else str(res.status)
+            chunk = data[offset : offset + legacy_chunk]
+            res = None
+            for attempt in range(4):
+                try:
+                    res = self.storage.WriteFileChunk(
+                        path=remote_path, offset=offset, data=chunk, pw_rpc_timeout_s=5.0
+                    )
+                    if res.status is Status.OK and res.response.ok:
+                        break
+                    if res.status is Status.OK and "(-5)" in res.response.message:
+                        try:
+                            self.sd_unmount()
+                            time.sleep(0.1)
+                            self.sd_mount()
+                        except Exception:
+                            pass
+                except Exception:
+                    if attempt == 3:
+                        raise
+                if attempt < 3:
+                    time.sleep(0.15)
+            if res is None or res.status is not Status.OK or not res.response.ok:
+                msg = res.response.message if (res and res.status is Status.OK) else str(res.status if res else "timeout")
                 raise RuntimeError(f"WriteFileChunk({remote_path}@{offset}) failed: {msg}")
             offset += len(chunk)
             if progress_cb is not None:
                 progress_cb(offset, total)
-            if len(chunk) < chunk_size:
+            if len(chunk) < legacy_chunk:
                 break
         return total
 
@@ -477,7 +608,8 @@ class DongleClient:
         bin_path: str | pathlib.Path,
         reboot: bool = True,
         progress_cb: Callable[[int, int], None] | None = None,
-        chunk_size: int = 256,
+        chunk_size: int = 384,
+        window_bytes: int = 1536,
     ):
         data = pathlib.Path(bin_path).read_bytes()
         total = len(data)
@@ -490,19 +622,94 @@ class DongleClient:
         if begin.status is not Status.OK or not begin.response.ok:
             msg = begin.response.message if begin.status is Status.OK else str(begin.status)
             raise RuntimeError(f"OtaBegin failed: {msg}")
-        offset = 0
+
+        streamed = False
         try:
-            while offset < total:
-                chunk = data[offset : offset + chunk_size]
-                w = self.storage.OtaWriteChunk(
-                    offset=offset, data=chunk, pw_rpc_timeout_s=5.0
+            if hasattr(self.storage, "OtaUpload"):
+                cond = threading.Condition()
+                state: dict[str, object] = {
+                    "acked": 0,
+                    "done": False,
+                    "status": None,
+                    "error": None,
+                }
+
+                def on_next(_call, resp) -> None:
+                    with cond:
+                        if not resp.ok:
+                            state["error"] = resp.message or "OtaUpload failed"
+                        else:
+                            state["acked"] = max(int(state["acked"]), int(resp.bytes_written))
+                        cond.notify_all()
+
+                def on_completed(_call, status: Status) -> None:
+                    with cond:
+                        state["status"] = status
+                        state["done"] = True
+                        cond.notify_all()
+
+                def on_error(_call, status: Status) -> None:
+                    with cond:
+                        state["status"] = status
+                        state["error"] = f"RPC error: {status}"
+                        state["done"] = True
+                        cond.notify_all()
+
+                call = self.storage.OtaUpload.invoke(
+                    on_next=on_next, on_completed=on_completed, on_error=on_error
                 )
-                if w.status is not Status.OK or not w.response.ok:
-                    msg = w.response.message if w.status is Status.OK else str(w.status)
-                    raise RuntimeError(f"OtaWriteChunk@{offset} failed: {msg}")
-                offset += len(chunk)
-                if progress_cb is not None:
-                    progress_cb(offset, total)
+                offset = 0
+                fallback = False
+                while offset < total:
+                    with cond:
+                        while (
+                            not state["done"]
+                            and state["error"] is None
+                            and (offset - int(state["acked"])) >= window_bytes
+                        ):
+                            if not cond.wait(timeout=10.0):
+                                raise TimeoutError(f"OtaUpload@{offset} stalled waiting for ACK")
+                        if state["status"] is Status.UNIMPLEMENTED:
+                            fallback = True
+                            break
+                        if state["error"] is not None:
+                            raise RuntimeError(f"OtaUpload@{offset} failed: {state['error']}")
+                        if state["done"]:
+                            raise RuntimeError(f"OtaUpload@{offset} closed early: {state['status']}")
+                    chunk = data[offset : offset + chunk_size]
+                    call.send(offset=offset, data=chunk)
+                    offset += len(chunk)
+                    if progress_cb is not None:
+                        progress_cb(offset, total)
+
+                if not fallback:
+                    with cond:
+                        while not state["done"]:
+                            if not cond.wait(timeout=15.0):
+                                raise TimeoutError("OtaUpload timed out waiting for completion")
+                        if state["status"] is Status.UNIMPLEMENTED:
+                            fallback = True
+                        elif state["error"] is not None:
+                            raise RuntimeError(f"OtaUpload failed: {state['error']}")
+                        elif state["status"] is not Status.OK:
+                            raise RuntimeError(f"OtaUpload failed: {state['status']}")
+                    if not fallback:
+                        streamed = True
+
+            if not streamed:
+                legacy_chunk = min(chunk_size, 256)
+                offset = 0
+                while offset < total:
+                    chunk = data[offset : offset + legacy_chunk]
+                    w = self.storage.OtaWriteChunk(
+                        offset=offset, data=chunk, pw_rpc_timeout_s=5.0
+                    )
+                    if w.status is not Status.OK or not w.response.ok:
+                        msg = w.response.message if w.status is Status.OK else str(w.status)
+                        raise RuntimeError(f"OtaWriteChunk@{offset} failed: {msg}")
+                    offset += len(chunk)
+                    if progress_cb is not None:
+                        progress_cb(offset, total)
         except Exception:
             self.storage.OtaAbort(pw_rpc_timeout_s=2.0)
             raise

@@ -50,15 +50,35 @@ const device* g_rpc_uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 K_MUTEX_DEFINE(g_tx_mutex);
 volatile bool g_in_panic = false;
 
+void WriteUartBulk(const uint8_t* data, size_t len) {
+  if (g_rpc_uart == nullptr || !device_is_ready(g_rpc_uart) || data == nullptr ||
+      len == 0) {
+    return;
+  }
+  size_t off = 0;
+  int64_t deadline = k_uptime_get() + 50;
+  while (off < len) {
+    int wrote = uart_fifo_fill(g_rpc_uart, data + off, static_cast<int>(len - off));
+    if (wrote > 0) {
+      off += static_cast<size_t>(wrote);
+      deadline = k_uptime_get() + 50;
+    } else if (k_uptime_get() >= deadline) {
+      // Fallback / host disconnected: don't spin forever.
+      uart_poll_out(g_rpc_uart, data[off++]);
+      deadline = k_uptime_get() + 50;
+    } else {
+      k_busy_wait(50);
+    }
+  }
+}
+
 class UartWriter final : public pw::stream::NonSeekableWriter {
  private:
   pw::Status DoWrite(pw::ConstByteSpan data) override {
     if (g_rpc_uart == nullptr || !device_is_ready(g_rpc_uart)) {
       return pw::Status::Unavailable();
     }
-    for (std::byte b : data) {
-      uart_poll_out(g_rpc_uart, static_cast<unsigned char>(b));
-    }
+    WriteUartBulk(reinterpret_cast<const uint8_t*>(data.data()), data.size());
     return pw::OkStatus();
   }
 };
@@ -748,6 +768,82 @@ class StorageService final
     return pw::OkStatus();
   }
 
+  void UploadFile(
+      ServerReaderWriter<tdongle_SdUploadChunk, tdongle_SdUploadAck>& rw) {
+    static constexpr uint32_t kWindowBytes = 1536;
+    static constexpr uint32_t kAckIntervalBytes = 768;
+
+    if (tdongle::IsUsbDriveModeActive()) {
+      tdongle_SdUploadAck ack = tdongle_SdUploadAck_init_zero;
+      ack.ok = false;
+      std::strncpy(ack.message, "In USB Drive Mode; exit first",
+                   sizeof(ack.message) - 1);
+      rw.Write(ack).IgnoreError();
+      rw.Finish(pw::Status::FailedPrecondition()).IgnoreError();
+      return;
+    }
+
+    sd_upload_rw_ = std::move(rw);
+    sd_upload_bytes_ = 0;
+    sd_upload_acked_ = 0;
+
+    sd_upload_rw_.set_on_next([this](const tdongle_SdUploadChunk& req) {
+      if (req.offset == 0) {
+        const auto br = tdongle::BeginSdUpload(req.path);
+        if (!br.ok) {
+          tdongle_SdUploadAck ack = tdongle_SdUploadAck_init_zero;
+          ack.ok = false;
+          ack.bytes_written = 0;
+          ack.window_bytes = kWindowBytes;
+          std::strncpy(ack.message, br.message, sizeof(ack.message) - 1);
+          sd_upload_rw_.Write(ack).IgnoreError();
+          sd_upload_rw_.Finish(pw::OkStatus()).IgnoreError();
+          return;
+        }
+        sd_upload_bytes_ = 0;
+        sd_upload_acked_ = 0;
+      }
+
+      if (req.data.size > 0) {
+        const auto wr = tdongle::WriteSdUploadData(
+            req.offset, req.data.bytes, req.data.size, &sd_upload_bytes_);
+        if (!wr.ok) {
+          tdongle_SdUploadAck ack = tdongle_SdUploadAck_init_zero;
+          ack.ok = false;
+          ack.bytes_written = sd_upload_bytes_;
+          ack.window_bytes = kWindowBytes;
+          std::strncpy(ack.message, wr.message, sizeof(ack.message) - 1);
+          sd_upload_rw_.Write(ack).IgnoreError();
+          sd_upload_rw_.Finish(pw::OkStatus()).IgnoreError();
+          return;
+        }
+      }
+
+      if (req.eof) {
+        const auto fr = tdongle::FinishSdUpload(&sd_upload_bytes_);
+        tdongle_SdUploadAck ack = tdongle_SdUploadAck_init_zero;
+        ack.ok = fr.ok;
+        ack.bytes_written = sd_upload_bytes_;
+        ack.window_bytes = kWindowBytes;
+        std::strncpy(ack.message, fr.message, sizeof(ack.message) - 1);
+        sd_upload_rw_.Write(ack).IgnoreError();
+        sd_upload_rw_.Finish(pw::OkStatus()).IgnoreError();
+        return;
+      }
+
+      if (sd_upload_bytes_ - sd_upload_acked_ >= kAckIntervalBytes) {
+        sd_upload_acked_ = sd_upload_bytes_;
+        tdongle_SdUploadAck ack = tdongle_SdUploadAck_init_zero;
+        ack.ok = true;
+        ack.bytes_written = sd_upload_bytes_;
+        ack.window_bytes = kWindowBytes;
+        sd_upload_rw_.Write(ack).IgnoreError();
+      }
+    });
+
+    sd_upload_rw_.set_on_error([](pw::Status) { tdongle::AbortSdUpload(); });
+  }
+
   pw::Status DeleteFile(const tdongle_SdPathRequest& request,
                         tdongle_SdActionResponse& response) {
     if (tdongle::IsUsbDriveModeActive()) {
@@ -849,6 +945,61 @@ class StorageService final
     return pw::OkStatus();
   }
 
+  void OtaUpload(
+      ServerReaderWriter<tdongle_OtaChunkRequest, tdongle_OtaResponse>& rw) {
+    static constexpr uint32_t kAckIntervalBytes = 768;
+
+    ota_upload_rw_ = std::move(rw);
+    ota_upload_acked_ = 0;
+
+    ota_upload_rw_.set_on_next([this](const tdongle_OtaChunkRequest& req) {
+      if (req.data.size > 0) {
+        const auto r = tdongle::OtaStreamWriteChunk(
+            req.offset, req.data.bytes, req.data.size);
+        if (!r.ok) {
+          tdongle_OtaResponse resp = tdongle_OtaResponse_init_zero;
+          resp.ok = false;
+          resp.bytes_written = r.bytes_written;
+          std::strncpy(resp.message, r.message, sizeof(resp.message) - 1);
+          ota_upload_rw_.Write(resp).IgnoreError();
+          ota_upload_rw_.Finish(pw::OkStatus()).IgnoreError();
+          return;
+        }
+        const auto st = tdongle::GetOtaStatus();
+        if (st.total_bytes > 0 && r.bytes_written >= st.total_bytes) {
+          tdongle_OtaResponse resp = tdongle_OtaResponse_init_zero;
+          resp.ok = true;
+          resp.bytes_written = r.bytes_written;
+          std::strncpy(resp.message, "OTA stream complete",
+                       sizeof(resp.message) - 1);
+          ota_upload_rw_.Write(resp).IgnoreError();
+          ota_upload_rw_.Finish(pw::OkStatus()).IgnoreError();
+          return;
+        }
+        if (r.bytes_written - ota_upload_acked_ >= kAckIntervalBytes) {
+          ota_upload_acked_ = r.bytes_written;
+          tdongle_OtaResponse resp = tdongle_OtaResponse_init_zero;
+          resp.ok = true;
+          resp.bytes_written = r.bytes_written;
+          ota_upload_rw_.Write(resp).IgnoreError();
+        }
+      } else {
+        const auto st = tdongle::GetOtaStatus();
+        tdongle_OtaResponse resp = tdongle_OtaResponse_init_zero;
+        resp.ok = true;
+        resp.bytes_written = st.bytes_written;
+        std::strncpy(resp.message, "OTA stream complete",
+                     sizeof(resp.message) - 1);
+        ota_upload_rw_.Write(resp).IgnoreError();
+        ota_upload_rw_.Finish(pw::OkStatus()).IgnoreError();
+      }
+    });
+
+    ota_upload_rw_.set_on_error([](pw::Status) {
+      // Leave session state for explicit OtaAbort / retry.
+    });
+  }
+
   pw::Status OtaFinish(const tdongle_OtaFinishRequest& request,
                        tdongle_OtaResponse& response) {
     const auto r = tdongle::OtaStreamFinish(request.reboot);
@@ -871,13 +1022,18 @@ class StorageService final
  private:
   tdongle::DongleState& state_;
   const tdongle::Screen& screen_;
+  ServerReaderWriter<tdongle_SdUploadChunk, tdongle_SdUploadAck> sd_upload_rw_;
+  uint32_t sd_upload_bytes_ = 0;
+  uint32_t sd_upload_acked_ = 0;
+  ServerReaderWriter<tdongle_OtaChunkRequest, tdongle_OtaResponse> ota_upload_rw_;
+  uint32_t ota_upload_acked_ = 0;
 };
 
 // ---------------------------------------------------------------------------
 // UART RX IRQ + Ring Buffer + RPC Worker Thread
 // ---------------------------------------------------------------------------
 
-RING_BUF_DECLARE(g_rx_ringbuf, 1024);
+RING_BUF_DECLARE(g_rx_ringbuf, 2560);
 K_SEM_DEFINE(g_rx_sem, 0, 1);
 
 constexpr size_t kDecoderBufferSize =
@@ -971,9 +1127,7 @@ void tdongle_uart_write_raw(const uint8_t* data, size_t len) {
   if (!g_in_panic) {
     k_mutex_lock(&g_tx_mutex, K_FOREVER);
   }
-  for (size_t i = 0; i < len; ++i) {
-    uart_poll_out(g_rpc_uart, data[i]);
-  }
+  WriteUartBulk(data, len);
   if (!g_in_panic) {
     k_mutex_unlock(&g_tx_mutex);
   }
@@ -1019,6 +1173,13 @@ void StartRpcServer(DongleState& state,
 
   uart_irq_callback_user_data_set(g_rpc_uart, UartRxIsr, nullptr);
   uart_irq_rx_enable(g_rpc_uart);
+
+  // Drain any stale bytes already sitting in the 64-byte USB-Serial/JTAG RX
+  // FIFO (e.g. sent by host while MCUboot was swapping) so the edge-triggered
+  // RX IRQ can fire cleanly.
+  uint8_t drain[64];
+  while (uart_fifo_read(g_rpc_uart, drain, sizeof(drain)) > 0) {
+  }
 
   k_thread_create(&g_rpc_thread,
                   g_rpc_stack,
