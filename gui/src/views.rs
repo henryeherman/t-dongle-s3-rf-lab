@@ -11,6 +11,11 @@ use crate::worker::{SharedState, UiCommand, WorkerHandle};
 pub struct ViewUiState {
     pub ap_filter: String,
     pub group_by_radio: bool,
+    pub connect_open: bool,
+    pub connect_ssid: String,
+    pub connect_password: String,
+    pub connect_security_k: u8,
+    pub connect_show_pass: bool,
     pub ble_filter: String,
     pub dist_kind: DistanceTargetKind,
     pub dist_env: DistanceEnv,
@@ -26,6 +31,11 @@ impl Default for ViewUiState {
         Self {
             ap_filter: String::new(),
             group_by_radio: true,
+            connect_open: false,
+            connect_ssid: String::new(),
+            connect_password: String::new(),
+            connect_security_k: 1,
+            connect_show_pass: false,
             ble_filter: String::new(),
             dist_kind: DistanceTargetKind::Auto,
             dist_env: DistanceEnv::Indoor,
@@ -106,7 +116,7 @@ pub fn draw_hd_view(
         DisplayView::Channels => draw_hd_channels(ui, st, worker),
         DisplayView::Waterfall => draw_hd_waterfall(ui, ctx, st, ui_state, worker),
         DisplayView::Aps => jump_to = draw_hd_aps(ui, st, ui_state, worker),
-        DisplayView::Link => draw_hd_link(ui, st, worker),
+        DisplayView::Link => draw_hd_link(ui, st, ui_state, worker),
         DisplayView::Distance => draw_hd_distance(ui, st, ui_state, worker, time_s),
         DisplayView::Ble => jump_to = draw_hd_ble(ui, st, ui_state, worker),
     }
@@ -1035,6 +1045,140 @@ pub fn group_physical_radios<'a>(aps: &'a [ApInfo]) -> Vec<PhysicalRadioGroup<'a
     groups
 }
 
+pub fn guess_security_k(security: &str) -> u8 {
+    let s = security.to_uppercase();
+    if s.contains("OPEN") || s.contains("NONE") {
+        0
+    } else if s.contains("SAE") && !s.contains("PSK") {
+        5 // WIFI_SECURITY_TYPE_SAE_AUTO
+    } else if s.contains("SHA256") {
+        2 // WIFI_SECURITY_TYPE_PSK_SHA256
+    } else if s == "WPA-PSK" {
+        9 // WIFI_SECURITY_TYPE_WPA_PSK
+    } else {
+        1 // WIFI_SECURITY_TYPE_PSK (WPA2-PSK, works for WPA2 & WPA2/WPA3 mixed)
+    }
+}
+
+fn security_k_label(k: u8) -> &'static str {
+    match k {
+        0 => "Open (None)",
+        1 => "WPA2-PSK",
+        2 => "WPA2-PSK-SHA256",
+        3 => "WPA3-SAE (HNP)",
+        5 => "WPA3-SAE (Auto)",
+        9 => "WPA-PSK (Legacy)",
+        _ => "WPA2-PSK",
+    }
+}
+
+fn draw_wifi_connect_card(
+    ui: &mut egui::Ui,
+    st: &SharedState,
+    ui_state: &mut ViewUiState,
+    worker: &WorkerHandle,
+) {
+    let accent = Color32::from_rgb(56, 189, 248);
+    egui::Frame::new()
+        .fill(Color32::from_rgb(16, 30, 46))
+        .stroke(Stroke::new(1.2_f32, accent))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Connect to Wi-Fi Network")
+                        .strong()
+                        .size(15.0)
+                        .color(accent),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("✕ Close").clicked() {
+                        ui_state.connect_open = false;
+                        ui_state.connect_password.clear();
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            let mut submit = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("SSID:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut ui_state.connect_ssid)
+                        .hint_text("Network name")
+                        .desired_width(180.0),
+                );
+                ui.label("Security:");
+                egui::ComboBox::from_id_salt("wifi_sec_combo")
+                    .selected_text(security_k_label(ui_state.connect_security_k))
+                    .width(145.0)
+                    .show_ui(ui, |ui| {
+                        for k in [1u8, 0, 5, 2, 3, 9] {
+                            ui.selectable_value(
+                                &mut ui_state.connect_security_k,
+                                k,
+                                security_k_label(k),
+                            );
+                        }
+                    });
+            });
+
+            if ui_state.connect_security_k != 0 {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Password:");
+                    let pass_resp = ui.add(
+                        egui::TextEdit::singleline(&mut ui_state.connect_password)
+                            .password(!ui_state.connect_show_pass)
+                            .hint_text("Enter Wi-Fi passphrase")
+                            .desired_width(220.0),
+                    );
+                    if pass_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        submit = true;
+                    }
+                    ui.checkbox(&mut ui_state.connect_show_pass, "Show");
+                });
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let can_connect = st.connected
+                    && !ui_state.connect_ssid.trim().is_empty()
+                    && (ui_state.connect_security_k == 0 || !ui_state.connect_password.is_empty());
+                ui.add_enabled_ui(can_connect, |ui| {
+                    if ui
+                        .button(
+                            RichText::new("Connect Now")
+                                .strong()
+                                .color(Color32::from_rgb(74, 222, 128)),
+                        )
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                });
+                if ui.button("Cancel").clicked() {
+                    ui_state.connect_open = false;
+                    ui_state.connect_password.clear();
+                }
+                if let Some(ref note) = st.wifi_notice {
+                    ui.label(RichText::new(note).small().color(Color32::from_rgb(148, 163, 184)));
+                }
+            });
+
+            if submit && !ui_state.connect_ssid.trim().is_empty() {
+                worker.send(UiCommand::ConnectWifi {
+                    ssid: ui_state.connect_ssid.trim().to_string(),
+                    password: ui_state.connect_password.clone(),
+                    security_k: ui_state.connect_security_k,
+                });
+                ui_state.connect_password.clear();
+                ui_state.connect_open = false;
+            }
+        });
+}
+
 fn draw_hd_aps(
     ui: &mut egui::Ui,
     st: &SharedState,
@@ -1044,6 +1188,11 @@ fn draw_hd_aps(
     let mut jump_to = None;
     let groups = group_physical_radios(&st.aps);
     let phys_count = groups.len();
+    let connected_ssid = st
+        .link
+        .as_ref()
+        .filter(|l| l.connected && !l.ssid.is_empty())
+        .map(|l| l.ssid.as_str());
 
     ui.horizontal(|ui| {
         let title = if st.aps.is_empty() {
@@ -1060,15 +1209,57 @@ fn draw_hd_aps(
             if ui.button("Scan Wi-Fi").clicked() {
                 worker.send(UiCommand::ScanWifi);
             }
+            if connected_ssid.is_some() {
+                if ui.button("Disconnect Wi-Fi").clicked() {
+                    worker.send(UiCommand::DisconnectWifi);
+                }
+            } else if ui.button("Connect Hidden...").clicked() {
+                ui_state.connect_ssid.clear();
+                ui_state.connect_password.clear();
+                ui_state.connect_security_k = 1;
+                ui_state.connect_open = true;
+            }
             ui.checkbox(&mut ui_state.group_by_radio, "Group by Radio");
             ui.add(
                 egui::TextEdit::singleline(&mut ui_state.ap_filter)
                     .hint_text("Filter SSID / BSSID...")
-                    .desired_width(160.0),
+                    .desired_width(150.0),
             );
         });
     });
     ui.add_space(6.0);
+
+    if let Some(ssid) = connected_ssid {
+        let ip = st
+            .link
+            .as_ref()
+            .map(|l| l.ipv4.as_str())
+            .unwrap_or("");
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "● Connected to {ssid}{}",
+                    if ip.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  ({ip})")
+                    }
+                ))
+                .small()
+                .strong()
+                .color(Color32::from_rgb(74, 222, 128)),
+            );
+        });
+        ui.add_space(4.0);
+    } else if let Some(ref note) = st.wifi_notice {
+        ui.label(RichText::new(note).small().color(Color32::from_rgb(56, 189, 248)));
+        ui.add_space(4.0);
+    }
+
+    if ui_state.connect_open {
+        draw_wifi_connect_card(ui, st, ui_state, worker);
+        ui.add_space(8.0);
+    }
 
     if st.aps.is_empty() {
         card_frame().show(ui, |ui| {
@@ -1193,9 +1384,9 @@ fn draw_hd_aps(
 
                     ui.add_space(4.0);
                     egui::Grid::new(format!("radio_grp_{g_idx}"))
-                        .num_columns(6)
+                        .num_columns(7)
                         .striped(true)
-                        .spacing([14.0, 5.0])
+                        .spacing([12.0, 5.0])
                         .show(ui, |ui| {
                             for ap in matching {
                                 let name = if ap.hidden || ap.ssid.is_empty() {
@@ -1203,8 +1394,11 @@ fn draw_hd_aps(
                                 } else {
                                     ap.ssid.as_str()
                                 };
+                                let is_connected_ap = connected_ssid
+                                    .map(|s| !ap.hidden && s == ap.ssid)
+                                    .unwrap_or(false);
                                 ui.strong(name);
-                                draw_rssi_bar(ui, ap.rssi, 68.0);
+                                draw_rssi_bar(ui, ap.rssi, 64.0);
                                 ui.label(
                                     RichText::new(format!("{} dBm", ap.rssi))
                                         .monospace()
@@ -1212,6 +1406,26 @@ fn draw_hd_aps(
                                 );
                                 ui.label(RichText::new(&ap.bssid).monospace().small().weak());
                                 ui.label(RichText::new(&ap.security).small());
+                                if is_connected_ap {
+                                    ui.label(
+                                        RichText::new("Connected ✓")
+                                            .small()
+                                            .strong()
+                                            .color(Color32::from_rgb(74, 222, 128)),
+                                    );
+                                } else if ui
+                                    .small_button(
+                                        RichText::new("Connect")
+                                            .color(Color32::from_rgb(74, 222, 128)),
+                                    )
+                                    .clicked()
+                                {
+                                    ui_state.connect_ssid =
+                                        if ap.hidden { String::new() } else { ap.ssid.clone() };
+                                    ui_state.connect_password.clear();
+                                    ui_state.connect_security_k = guess_security_k(&ap.security);
+                                    ui_state.connect_open = true;
+                                }
                                 let is_locked = ui_state.dist_kind == DistanceTargetKind::Wifi
                                     && !ui_state.dist_target.is_empty()
                                     && (ui_state.dist_target.eq_ignore_ascii_case(&ap.bssid)
@@ -1249,11 +1463,13 @@ fn draw_hd_aps(
         card_frame().show(ui, |ui| {
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 egui::Grid::new("aps_table")
-                    .num_columns(7)
+                    .num_columns(8)
                     .striped(true)
-                    .spacing([14.0, 6.0])
+                    .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        for h in ["SSID", "Ch", "Signal", "RSSI", "BSSID", "Security", "Radar"] {
+                        for h in [
+                            "SSID", "Ch", "Signal", "RSSI", "BSSID", "Security", "Wi-Fi", "Radar",
+                        ] {
                             ui.strong(h);
                         }
                         ui.end_row();
@@ -1270,9 +1486,12 @@ fn draw_hd_aps(
                             {
                                 continue;
                             }
+                            let is_connected_ap = connected_ssid
+                                .map(|s| !ap.hidden && s == ap.ssid)
+                                .unwrap_or(false);
                             ui.strong(name);
                             ui.label(format!("{}", ap.channel));
-                            draw_rssi_bar(ui, ap.rssi, 70.0);
+                            draw_rssi_bar(ui, ap.rssi, 64.0);
                             ui.label(
                                 RichText::new(format!("{} dBm", ap.rssi))
                                     .monospace()
@@ -1280,12 +1499,38 @@ fn draw_hd_aps(
                             );
                             ui.label(RichText::new(&ap.bssid).monospace().small().weak());
                             ui.label(RichText::new(&ap.security).small());
-                            if ui.small_button("Track").clicked() {
-                                let target = if !ap.ssid.is_empty() {
-                                    ap.ssid.clone()
-                                } else {
-                                    ap.bssid.clone()
-                                };
+                            if is_connected_ap {
+                                ui.label(
+                                    RichText::new("Connected ✓")
+                                        .small()
+                                        .strong()
+                                        .color(Color32::from_rgb(74, 222, 128)),
+                                );
+                            } else if ui
+                                .small_button(
+                                    RichText::new("Connect")
+                                        .color(Color32::from_rgb(74, 222, 128)),
+                                )
+                                .clicked()
+                            {
+                                ui_state.connect_ssid =
+                                    if ap.hidden { String::new() } else { ap.ssid.clone() };
+                                ui_state.connect_password.clear();
+                                ui_state.connect_security_k = guess_security_k(&ap.security);
+                                ui_state.connect_open = true;
+                            }
+                            let is_locked = ui_state.dist_kind == DistanceTargetKind::Wifi
+                                && !ui_state.dist_target.is_empty()
+                                && ui_state.dist_target.eq_ignore_ascii_case(&ap.bssid);
+                            let btn_text = if is_locked {
+                                RichText::new("Tracking ✓")
+                                    .strong()
+                                    .color(Color32::from_rgb(74, 222, 128))
+                            } else {
+                                RichText::new("Track").color(Color32::from_rgb(56, 189, 248))
+                            };
+                            if ui.small_button(btn_text).clicked() {
+                                let target = ap.bssid.clone();
                                 ui_state.dist_kind = DistanceTargetKind::Wifi;
                                 ui_state.dist_target = target.clone();
                                 worker.send(UiCommand::SetDistanceConfig {
@@ -1310,16 +1555,61 @@ fn draw_hd_aps(
 // 6. HD Link Quality & LAN Scanner View
 // ---------------------------------------------------------------------------
 
-fn draw_hd_link(ui: &mut egui::Ui, st: &SharedState, worker: &WorkerHandle) {
+fn draw_hd_link(
+    ui: &mut egui::Ui,
+    st: &SharedState,
+    ui_state: &mut ViewUiState,
+    worker: &WorkerHandle,
+) {
+    let is_connected = st.link.as_ref().map(|l| l.connected).unwrap_or(false);
     ui.horizontal(|ui| {
         ui.heading(RichText::new("Link Quality & LAN Interrogator").size(22.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Scan /24 LAN").clicked() {
                 worker.send(UiCommand::ScanLan);
             }
+            if is_connected {
+                if ui.button("Disconnect Wi-Fi").clicked() {
+                    worker.send(UiCommand::DisconnectWifi);
+                }
+            } else if ui.button("Connect to Wi-Fi...").clicked() {
+                ui_state.connect_open = !ui_state.connect_open;
+            }
         });
     });
-    ui.add_space(8.0);
+    ui.add_space(6.0);
+
+    if ui_state.connect_open && !is_connected {
+        // Quick dropdown from scanned SSIDs right above the Connect form
+        if !st.aps.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label("Pick scanned SSID:");
+                egui::ComboBox::from_id_salt("link_pick_ssid")
+                    .selected_text(if ui_state.connect_ssid.is_empty() {
+                        "Choose network..."
+                    } else {
+                        &ui_state.connect_ssid
+                    })
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        let mut seen = std::collections::HashSet::new();
+                        for a in &st.aps {
+                            if a.hidden || a.ssid.is_empty() || !seen.insert(a.ssid.clone()) {
+                                continue;
+                            }
+                            let lbl = format!("{}  ({} dBm, {})", a.ssid, a.rssi, a.security);
+                            if ui.selectable_label(ui_state.connect_ssid == a.ssid, lbl).clicked() {
+                                ui_state.connect_ssid = a.ssid.clone();
+                                ui_state.connect_security_k = guess_security_k(&a.security);
+                            }
+                        }
+                    });
+            });
+            ui.add_space(4.0);
+        }
+        draw_wifi_connect_card(ui, st, ui_state, worker);
+        ui.add_space(8.0);
+    }
 
     // Live RSSI time-series plot
     card_frame().show(ui, |ui| {
@@ -2224,5 +2514,16 @@ mod tests {
         assert_eq!(groups[2].aps.len(), 3);
         assert_eq!(groups[2].channel, 11);
         assert_eq!(groups[3].aps.len(), 1);
+    }
+
+    #[test]
+    fn maps_wifi_security_and_shell_quoting() {
+        assert_eq!(guess_security_k("OPEN"), 0);
+        assert_eq!(guess_security_k("WPA2-PSK"), 1);
+        assert_eq!(guess_security_k("WPA2-PSK-SHA256"), 2);
+        assert_eq!(guess_security_k("WPA3-SAE"), 5);
+        assert_eq!(guess_security_k("WPA-PSK"), 9);
+        assert_eq!(crate::worker::shell_quote_arg("My WiFi"), "\"My WiFi\"");
+        assert_eq!(crate::worker::shell_quote_arg("p@ss\"$1\\"), "\"p@ss\\\"$1\\\\\"");
     }
 }

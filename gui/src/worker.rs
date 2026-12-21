@@ -33,6 +33,7 @@ pub struct SharedState {
     pub status: Option<StatusResponse>,
     pub storage: Option<StorageInfo>,
     pub sd_notice: Option<String>,
+    pub wifi_notice: Option<String>,
     pub channels: Option<ChannelReport>,
     pub link: Option<LinkQuality>,
     pub distance: Option<DistanceEstimate>,
@@ -77,6 +78,12 @@ pub enum UiCommand {
         tx_power_1m_dbm: i32,
     },
     ExecShell(String),
+    ConnectWifi {
+        ssid: String,
+        password: String,
+        security_k: u8,
+    },
+    DisconnectWifi,
     SdSetLogging {
         enabled: bool,
         interval_s: u32,
@@ -353,6 +360,75 @@ fn worker_loop(
                         set_busy(&state, "");
                     }
                 }
+                UiCommand::ConnectWifi {
+                    ssid,
+                    password,
+                    security_k,
+                } => {
+                    if let Some(c) = client.as_mut() {
+                        set_busy(&state, &format!("Connecting to {ssid}..."));
+                        let q_ssid = shell_quote_arg(&ssid);
+                        let (cmd, redacted) = if security_k == 0 {
+                            let s = format!("wifi connect -s {q_ssid} -k 0");
+                            (s.clone(), s)
+                        } else {
+                            let q_pass = shell_quote_arg(&password);
+                            (
+                                format!("wifi connect -s {q_ssid} -p {q_pass} -k {security_k}"),
+                                format!("wifi connect -s {q_ssid} -p ******** -k {security_k}"),
+                            )
+                        };
+                        match c.exec_shell(&cmd) {
+                            Ok(resp) => {
+                                let out_trim = resp.output.trim().to_string();
+                                if let Ok(mut st) = state.lock() {
+                                    st.shell_history.push(format!("uart:~$ {redacted}"));
+                                    if !out_trim.is_empty() {
+                                        st.shell_history.push(out_trim.clone());
+                                    }
+                                    if resp.exit_code == 0 {
+                                        st.wifi_notice = Some(if out_trim.is_empty() {
+                                            format!("Connecting to '{ssid}' (waiting for DHCP)...")
+                                        } else {
+                                            out_trim.lines().next().unwrap_or("Connecting...").to_string()
+                                        });
+                                        st.last_error = None;
+                                    } else {
+                                        st.last_error = Some(format!(
+                                            "wifi connect failed (code {}): {out_trim}",
+                                            resp.exit_code
+                                        ));
+                                    }
+                                }
+                                last_status_poll = Instant::now() - Duration::from_secs(10);
+                                last_telemetry_poll = Instant::now() - Duration::from_secs(10);
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                        set_busy(&state, "");
+                    }
+                }
+                UiCommand::DisconnectWifi => {
+                    if let Some(c) = client.as_mut() {
+                        set_busy(&state, "Disconnecting Wi-Fi...");
+                        match c.exec_shell("wifi disconnect") {
+                            Ok(resp) => {
+                                if let Ok(mut st) = state.lock() {
+                                    st.shell_history.push("uart:~$ wifi disconnect".to_string());
+                                    if !resp.output.trim().is_empty() {
+                                        st.shell_history.push(resp.output.trim().to_string());
+                                    }
+                                    st.wifi_notice = Some("Disconnected from Wi-Fi".to_string());
+                                    st.last_error = None;
+                                }
+                                last_status_poll = Instant::now() - Duration::from_secs(10);
+                                last_telemetry_poll = Instant::now() - Duration::from_secs(10);
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                        set_busy(&state, "");
+                    }
+                }
                 UiCommand::SdSetLogging {
                     enabled,
                     interval_s,
@@ -622,6 +698,20 @@ fn worker_loop(
 
         thread::sleep(Duration::from_millis(30));
     }
+}
+
+/// Wraps an argument in double quotes for Zephyr shell, escaping `\` and `"`.
+pub fn shell_quote_arg(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        if ch == '\\' || ch == '"' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
 }
 
 fn connect_client(
