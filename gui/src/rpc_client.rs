@@ -51,12 +51,24 @@ pub fn detect_espressif_port() -> Option<String> {
         }
     }
     if let Ok(avail) = serialport::available_ports() {
+        let mut fallback: Option<String> = None;
         for p in avail {
             if let serialport::SerialPortType::UsbPort(info) = p.port_type {
-                if info.vid == 0x303A {
-                    return Some(p.port_name);
+                // 0x303A = Espressif USB-Serial/JTAG; 0x2FE3 = Zephyr USB (USB Drive Mode)
+                if info.vid == 0x303A || info.vid == 0x2FE3 {
+                    // On macOS, prefer /dev/cu.* (callout) over /dev/tty.* (which blocks on DCD).
+                    if p.port_name.starts_with("/dev/tty.") {
+                        if fallback.is_none() {
+                            fallback = Some(p.port_name);
+                        }
+                    } else {
+                        return Some(p.port_name);
+                    }
                 }
             }
+        }
+        if fallback.is_some() {
+            return fallback;
         }
     }
     None
