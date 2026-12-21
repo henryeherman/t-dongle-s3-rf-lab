@@ -1,0 +1,10 @@
+/ {
+	chosen {
+		zephyr,console = &usb_serial;
+		zephyr,shell-uart = &usb_serial;
+	};
+};
+
+&sdhc0 {
+	max-bus-freq = <20000000>;
+};

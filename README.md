@@ -159,14 +159,24 @@ Both `console.py` and `pytest` auto-detect the Espressif USB-Serial/JTAG port
 - `Dockerfile` / `.dockerignore` — Ubuntu 24.04 build image with Zephyr SDK 1.0.0 (`xtensa-espressif_esp32s3_zephyr-elf`), `/opt/venv`, and `protoc` shim.
 - `tools/setup.sh` / `tools/requirements.txt` — from-scratch native workspace bootstrapper.
 - `tools/docker-build.sh` — Docker wrapper for `--init`, incremental/pristine builds, `--flash`, and `--shell`.
-- `gui/` — native Rust (`eframe`/`egui`) HD dashboard & controller with pure-Rust Pigweed HDLC RPC client (HD renderers for all 8 views + live 160×80 LCD mirror + LED/Pet/Banner/Shell/Logs).
-- `tools/gui.sh` — builds & launches the Rust `tdongle-gui` desktop app.
+- `gui/` — native Rust (`eframe`/`egui`) HD dashboard & controller with pure-Rust Pigweed HDLC RPC client (HD renderers for all 8 RF Lab views, built-in **SDR Spectrum Mode** with linear-power RMS bucket averaging & GPU waterfall, live 160×80 LCD mirror, MCUboot OTA updates, USB Flash Drive switcher, and a local Unix-socket JSON control RPC `--ctl` + spotlight/tutor overlay).
+- `sdr/` — standalone receive-only **2.4 GHz Hardware SDR Spectrum Analyzer** companion firmware (`2402–2481 MHz`, 80 × 1 MHz bins, 8× peak-detect, coprime anti-aliasing sweep, 96-byte CRC16 `"SDR1"` binary streaming, and MCUboot A/B swapping via `/SD:/apps/sdr.bin` ↔ `rflab.bin`). See [docs/sdr.html](https://henryeherman.github.io/t-dongle-s3-rf-lab/sdr.html).
+- `tools/build-gui.sh` — build, launch, probe, control (`--ctl`), or run guided labs (`lab tour|wifi|sdr`) for Rust Studio.
+- `tools/guided_labs.py` — interactive agent-led tours and hands-on RF Labs that highlight live Studio regions & 2.4 GHz frequency bands.
+- `tools/run-tests.sh` — runs Rust unit tests + live Pigweed RPC & streaming throughput benchmark tests (`test_rpc.py`).
 - `tools/flash.sh` — one-command host build & auto-detect USB-JTAG flasher.
 - `tools/dongle_client.py` — reusable Python `DongleClient` over `pw_hdlc` +
-  `pw_rpc`.
+  `pw_rpc` (with sliding-window bidirectional streaming `UploadFile` / `OtaUpload`).
 - `tools/console.py` — interactive `pw_console` TUI + one-shot CLI.
 - `tools/mirror.py` — live LCD mirror (Tkinter GUI, 24-bit ANSI, Web, PNG).
-- `tools/test_rpc.py` — `pytest` live hardware RPC test suite.
+- `tools/test_rpc.py` — `pytest` live hardware RPC + SD streaming benchmark test suite.
+
+## Pre-Built Studio Releases (macOS Apple Silicon, macOS Intel & Linux)
+
+Download ready-to-run **T-Dongle S3 Studio** bundles from [GitHub Releases](https://github.com/henryeherman/t-dongle-s3-rf-lab/releases) (built automatically via `.github/workflows/release-studio.yml` on `v*` tags):
+- **macOS Apple Silicon (M1/M2/M3/M4):** `T-Dongle-S3-Studio-macos-arm64.zip`
+- **macOS Intel:** `T-Dongle-S3-Studio-macos-x86_64.zip`
+- **Linux x86_64:** `T-Dongle-S3-Studio-linux-x86_64.tar.gz`
 
 ## License
 

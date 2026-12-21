@@ -209,6 +209,7 @@
     <div class="nav-links">
       <a href="index.html">← Back to Main RF Lab</a>
       <a href="#sim">Live Simulator</a>
+      <a href="#real-capture">Real Capture</a>
       <a href="#how-it-works">How It Works</a>
       <a href="#reading-the-display">Reading the Display</a>
       <a href="#switching">Mode Switching</a>
@@ -261,9 +262,49 @@
       <p id="simStatus" style="font-size:0.85rem;color:var(--muted);margin:8px 0 0;"></p>
     </section>
 
+    <!-- Real Hardware Capture Walkthrough -->
+    <section id="real-capture">
+      <h2>2. Real Hardware Capture: Reading a Live 2.4 GHz Waterfall</h2>
+      <p style="color: var(--muted); margin-top: 0;">
+        Here is an actual live capture from the LilyGO T-Dongle S3 in Hardware SDR Mode (<code>10.6 FPS</code>, <code>RX Gain = 60 dB</code>, Turbo palette) — let's break down every feature you can see in real airwaves!
+      </p>
+      <figure style="margin: 14px 0 18px;">
+        <img src="images/sdr_waterfall_live.jpg" alt="Real T-Dongle S3 Studio 2.4 GHz Hardware SDR spectrum and waterfall showing live Wi-Fi Channel 6 and Channel 1 activity" style="width:100%; border-radius:10px; border:1px solid var(--border); display:block;" />
+        <figcaption style="font-size:0.85rem; color:var(--muted); margin-top:8px;">
+          Live 2.4 GHz capture on T-Dongle S3 Studio: top panel shows live 1 MHz bins + yellow Peak Hold; bottom panel scrolls time downward (<code>NOW</code> at top, <code>PAST</code> at bottom).
+        </figcaption>
+      </figure>
+      <div class="grid-2">
+        <div class="card">
+          <h3>🟢 Bright Vertical Column Under Wi-Fi Ch 6 (2427–2447 MHz)</h3>
+          <p style="color:var(--muted);margin-bottom:0;">
+            Look straight down the center of the waterfall under the green <strong>Ch 6</strong> band: that dense glowing yellow/green/red column is real Wi-Fi traffic on Channel 6! Each horizontal dash is a burst caught during that sweep.
+          </p>
+        </div>
+        <div class="card">
+          <h3>🔵 Secondary Activity on Ch 1 &amp; Quiet Ch 11 / BLE 39</h3>
+          <p style="color:var(--muted);margin-bottom:0;">
+            On the left, <strong>Ch 1 (2402–2422 MHz)</strong> shows moderate neighbor traffic. On the right, <strong>Ch 11 (2452–2472 MHz)</strong> and <strong>BLE39 (2480 MHz)</strong> are mostly calm dark blue (around the <code>-87 dBm</code> noise floor) with occasional red/green packet sparks.
+          </p>
+        </div>
+        <div class="card">
+          <h3>🟡 Flat Top on the Yellow Peak Hold Line (-59 dBm)</h3>
+          <p style="color:var(--muted);margin-bottom:0;">
+            Notice how the yellow Peak Hold curve flattens out around <code>-59 dBm</code> across Ch 1 and Ch 6? That's a textbook sign of <strong>ADC saturation (clipping)</strong> at high RX gain (<code>60 dB</code>) from a strong nearby router! Lowering RX Gain to <code>44–52 dB</code> un-clips the peak so you see the true dome shape.
+          </p>
+        </div>
+        <div class="card">
+          <h3>🎯 Zero Diagonal "Chirp" Stripes</h3>
+          <p style="color:var(--muted);margin-bottom:0;">
+            Because the dongle sweeps the 80 bins in a <strong>coprime-stride order</strong>, periodic <code>102.4 ms</code> Wi-Fi beacons stay cleanly inside their true channels instead of smearing diagonally across the waterfall.
+          </p>
+        </div>
+      </div>
+    </section>
+
     <!-- How It Works -->
     <section id="how-it-works">
-      <h2>2. Packet Decoder vs. Raw Hardware SDR</h2>
+      <h2>3. Packet Decoder vs. Raw Hardware SDR</h2>
       <div class="grid-2">
         <div class="card">
           <h3>RF Lab Mode (Packet Decoder)</h3>
@@ -292,7 +333,7 @@
 
     <!-- Reading the Display -->
     <section id="reading-the-display">
-      <h2>3. Reading the Spectrum, Waterfall &amp; Controls</h2>
+      <h2>4. Reading the Spectrum, Waterfall &amp; Controls</h2>
       <div class="grid-2">
         <div class="card">
           <h3>Linear-Power (RMS) Bucket Averaging</h3>
@@ -323,7 +364,7 @@
 
     <!-- Mode Switching -->
     <section id="switching">
-      <h2>4. Switching Between RF Lab &amp; SDR Mode</h2>
+      <h2>5. Switching Between RF Lab &amp; SDR Mode</h2>
       <p style="color:var(--muted);">
         Because the ESP32-S3 RF baseband hardware reserves a fixed SRAM bank at <code>0x3fcb0000</code>, SDR Mode runs as a lightweight companion firmware image that hot-swaps cleanly with RF Lab using <strong>MCUboot A/B slots</strong> and your microSD card (<code>/SD:/apps/sdr.bin</code> ↔ <code>/SD:/apps/rflab.bin</code>).
       </p>
@@ -356,7 +397,7 @@
 
     <!-- Hands-On Labs -->
     <section id="labs">
-      <h2>5. Three Hands-On SDR Experiments</h2>
+      <h2>6. Three Hands-On SDR Experiments</h2>
       <div class="lab-box">
         <strong>Experiment A — Make Your Router Light Up:</strong>
         Switch to SDR Mode, set <code>Power Avg Window = 25</code>, and start a speed test or HD video on a 2.4 GHz phone/laptop. Watch the exact 20 MHz Wi-Fi channel (Ch 1, 6, or 11) rise 15–20 dB above the floor and glow bright orange/yellow in the waterfall!
