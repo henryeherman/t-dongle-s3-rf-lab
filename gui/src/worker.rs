@@ -31,6 +31,8 @@ pub struct SharedState {
     pub last_error: Option<String>,
 
     pub status: Option<StatusResponse>,
+    pub storage: Option<StorageInfo>,
+    pub sd_notice: Option<String>,
     pub channels: Option<ChannelReport>,
     pub link: Option<LinkQuality>,
     pub distance: Option<DistanceEstimate>,
@@ -75,6 +77,15 @@ pub enum UiCommand {
         tx_power_1m_dbm: i32,
     },
     ExecShell(String),
+    SdSetLogging {
+        enabled: bool,
+        interval_s: u32,
+    },
+    SdLogSnapshotNow,
+    SdSaveScreenshot,
+    SdSaveConfig,
+    EnterUsbDriveMode,
+    ExitUsbDriveMode,
     RebootToBootloader,
 }
 
@@ -153,7 +164,10 @@ fn worker_loop(
     let mut last_status_poll = Instant::now() - Duration::from_secs(10);
     let mut last_telemetry_poll = Instant::now() - Duration::from_secs(10);
     let mut last_channel_poll = Instant::now() - Duration::from_secs(10);
+    let mut last_storage_poll = Instant::now() - Duration::from_secs(10);
     let mut last_lcd_poll = Instant::now() - Duration::from_secs(10);
+    let mut auto_reconnect_until: Option<Instant> = None;
+    let mut last_reconnect_try = Instant::now() - Duration::from_secs(10);
 
     // Try auto-connecting at startup.
     let start_port = initial_port.or_else(detect_espressif_port);
@@ -339,6 +353,125 @@ fn worker_loop(
                         set_busy(&state, "");
                     }
                 }
+                UiCommand::SdSetLogging {
+                    enabled,
+                    interval_s,
+                } => {
+                    if let Some(c) = client.as_mut() {
+                        match c.sd_set_logging(enabled, interval_s) {
+                            Ok(info) => {
+                                if let Ok(mut st) = state.lock() {
+                                    st.sd_notice = Some(if info.logging_enabled {
+                                        format!("Logging to /SD:/{}", info.active_log_file)
+                                    } else {
+                                        "RF CSV logging paused".to_string()
+                                    });
+                                    st.storage = Some(info);
+                                    st.last_error = None;
+                                }
+                                last_status_poll = Instant::now() - Duration::from_secs(10);
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                    }
+                }
+                UiCommand::SdLogSnapshotNow => {
+                    if let Some(c) = client.as_mut() {
+                        set_busy(&state, "Writing RF snapshot to SD...");
+                        match c.sd_log_snapshot_now() {
+                            Ok(info) => {
+                                if let Ok(mut st) = state.lock() {
+                                    st.sd_notice = Some(format!(
+                                        "Logged {} rows -> {}",
+                                        info.log_entries, info.active_log_file
+                                    ));
+                                    st.storage = Some(info);
+                                    st.last_error = None;
+                                }
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                        set_busy(&state, "");
+                    }
+                }
+                UiCommand::SdSaveScreenshot => {
+                    if let Some(c) = client.as_mut() {
+                        set_busy(&state, "Saving 24-bit BMP to microSD...");
+                        match c.sd_save_screenshot() {
+                            Ok(resp) => {
+                                if let Ok(mut st) = state.lock() {
+                                    if resp.ok {
+                                        st.sd_notice = Some(format!(
+                                            "Saved /SD:/{} ({} B)",
+                                            resp.path, resp.size_bytes
+                                        ));
+                                        st.last_error = None;
+                                    } else {
+                                        st.last_error = Some(resp.error);
+                                    }
+                                }
+                                last_storage_poll = Instant::now() - Duration::from_secs(10);
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                        set_busy(&state, "");
+                    }
+                }
+                UiCommand::SdSaveConfig => {
+                    if let Some(c) = client.as_mut() {
+                        match c.sd_save_config() {
+                            Ok(resp) => {
+                                if let Ok(mut st) = state.lock() {
+                                    if resp.ok {
+                                        st.sd_notice = Some(resp.message);
+                                        st.last_error = None;
+                                    } else {
+                                        st.last_error = Some(resp.message);
+                                    }
+                                }
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                    }
+                }
+                UiCommand::EnterUsbDriveMode => {
+                    if let Some(c) = client.as_mut() {
+                        match c.enter_usb_drive_mode() {
+                            Ok(resp) if resp.ok => {
+                                client = None;
+                                auto_reconnect_until = Some(Instant::now() + Duration::from_secs(20));
+                                last_reconnect_try = Instant::now();
+                                if let Ok(mut st) = state.lock() {
+                                    st.connected = false;
+                                    st.sd_notice = Some(resp.message);
+                                    st.busy_note = "Switching to USB Flash Drive Mode...".to_string();
+                                    st.last_error = None;
+                                }
+                            }
+                            Ok(resp) => set_error(&state, Some(resp.message)),
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                    }
+                }
+                UiCommand::ExitUsbDriveMode => {
+                    if let Some(c) = client.as_mut() {
+                        match c.exit_usb_drive_mode() {
+                            Ok(resp) if resp.ok => {
+                                client = None;
+                                auto_reconnect_until = Some(Instant::now() + Duration::from_secs(20));
+                                last_reconnect_try = Instant::now();
+                                if let Ok(mut st) = state.lock() {
+                                    st.connected = false;
+                                    st.sd_notice = Some(resp.message);
+                                    st.busy_note = "Returning to RF Lab Mode...".to_string();
+                                    st.last_error = None;
+                                }
+                            }
+                            Ok(resp) => set_error(&state, Some(resp.message)),
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                    }
+                }
                 UiCommand::RebootToBootloader => {
                     if let Some(c) = client.as_mut() {
                         let _ = c.reboot_to_bootloader();
@@ -347,6 +480,32 @@ fn worker_loop(
                     if let Ok(mut st) = state.lock() {
                         st.connected = false;
                         st.busy_note = "Rebooted to ESP32-S3 ROM bootloader".to_string();
+                    }
+                }
+            }
+        }
+
+        // Auto-reconnect window after switching between RF Lab and USB Drive Mode.
+        if client.is_none() {
+            if let Some(deadline) = auto_reconnect_until {
+                let now = Instant::now();
+                if now >= deadline {
+                    auto_reconnect_until = None;
+                    set_busy(&state, "");
+                } else if now.duration_since(last_reconnect_try) >= Duration::from_millis(800) {
+                    last_reconnect_try = now;
+                    if let Some(p) = detect_espressif_port() {
+                        connect_client(&state, &mut client, &p);
+                        if client.is_some() {
+                            auto_reconnect_until = None;
+                            last_status_poll = now - Duration::from_secs(10);
+                            last_storage_poll = now - Duration::from_secs(10);
+                            last_lcd_poll = now - Duration::from_secs(10);
+                            let ports = list_candidate_ports();
+                            if let Ok(mut st) = state.lock() {
+                                st.available_ports = ports;
+                            }
+                        }
                     }
                 }
             }
@@ -375,7 +534,24 @@ fn worker_loop(
                 }
             }
 
-            if !drop_conn && now.duration_since(last_telemetry_poll) >= Duration::from_millis(1200)
+            let in_usb_drive = state
+                .lock()
+                .ok()
+                .and_then(|st| st.status.as_ref().map(|s| s.usb_drive_mode))
+                .unwrap_or(false);
+
+            if !drop_conn && now.duration_since(last_storage_poll) >= Duration::from_millis(2500) {
+                last_storage_poll = now;
+                if let Ok(info) = c.get_storage_info() {
+                    if let Ok(mut st) = state.lock() {
+                        st.storage = Some(info);
+                    }
+                }
+            }
+
+            if !drop_conn
+                && !in_usb_drive
+                && now.duration_since(last_telemetry_poll) >= Duration::from_millis(1200)
             {
                 last_telemetry_poll = now;
                 if let Ok(lq) = c.get_link_quality() {
@@ -398,7 +574,10 @@ fn worker_loop(
                 }
             }
 
-            if !drop_conn && now.duration_since(last_channel_poll) >= Duration::from_secs(3) {
+            if !drop_conn
+                && !in_usb_drive
+                && now.duration_since(last_channel_poll) >= Duration::from_secs(3)
+            {
                 last_channel_poll = now;
                 if let Ok(rep) = c.get_channel_report() {
                     if let Ok(mut st) = state.lock() {
@@ -456,13 +635,28 @@ fn connect_client(
             // Confirm RPC responsiveness immediately.
             match c.get_status() {
                 Ok(status) => {
-                    let channels = c.get_channel_report().ok();
-                    let link = c.get_link_quality().ok();
-                    let dist = c.get_distance_estimate().ok();
+                    let in_usb_drive = status.usb_drive_mode;
+                    let storage = c.get_storage_info().ok();
+                    let channels = if in_usb_drive {
+                        None
+                    } else {
+                        c.get_channel_report().ok()
+                    };
+                    let link = if in_usb_drive {
+                        None
+                    } else {
+                        c.get_link_quality().ok()
+                    };
+                    let dist = if in_usb_drive {
+                        None
+                    } else {
+                        c.get_distance_estimate().ok()
+                    };
                     if let Ok(mut st) = state.lock() {
                         st.connected = true;
                         st.active_port = c.port_name().to_string();
                         st.status = Some(status);
+                        st.storage = storage;
                         if let Some(r) = channels {
                             record_channel_report(&mut st, r);
                         }

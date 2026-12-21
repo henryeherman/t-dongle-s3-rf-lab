@@ -36,6 +36,8 @@ target_sources(app PRIVATE
   src/screen.cc
   src/sd_storage.cc
   src/shell_mux.c
+  src/usb_drive.cc
+  src/usb_drive_desc.c
   src/wifi_analyzer.cc
 )
 

@@ -37,13 +37,14 @@
 #include "sd_storage.h"
 #include "shell_mux.h"
 #include "tdongle/dongle.rpc.pb.h"
+#include "usb_drive.h"
 #include "wifi_analyzer.h"
 
 namespace {
 
-// Transport UART for Phase 1: USB-Serial/JTAG console. In Phase 2 (dual
-// CDC-ACM), swapping this single device handle moves RPC to the second port.
-const device* const kRpcUart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+// Transport UART: USB-Serial/JTAG in normal RF Lab mode, or USB CDC-ACM
+// (cdc_acm_uart0) when running in Composite USB Drive Mode.
+const device* g_rpc_uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 
 K_MUTEX_DEFINE(g_tx_mutex);
 volatile bool g_in_panic = false;
@@ -51,11 +52,11 @@ volatile bool g_in_panic = false;
 class UartWriter final : public pw::stream::NonSeekableWriter {
  private:
   pw::Status DoWrite(pw::ConstByteSpan data) override {
-    if (!device_is_ready(kRpcUart)) {
+    if (g_rpc_uart == nullptr || !device_is_ready(g_rpc_uart)) {
       return pw::Status::Unavailable();
     }
     for (std::byte b : data) {
-      uart_poll_out(kRpcUart, static_cast<unsigned char>(b));
+      uart_poll_out(g_rpc_uart, static_cast<unsigned char>(b));
     }
     return pw::OkStatus();
   }
@@ -156,7 +157,10 @@ const log_backend_api g_hdlc_log_api = {
 k_work_delayable g_bootrom_work;
 k_work_delayable g_enter_shell_work;
 
+extern "C" void tdongle_usb_restore_jtag_phy(void);
+
 void BootromWorkHandler(k_work*) {
+  tdongle_usb_restore_jtag_phy();
   REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
   sys_reboot(SYS_REBOOT_COLD);
 }
@@ -217,6 +221,7 @@ class DongleService final
     response.pet_mood[sizeof(response.pet_mood) - 1] = '\0';
     response.sd_mounted = tdongle::IsSdMounted();
     response.sd_logging = tdongle::IsSdLogging();
+    response.usb_drive_mode = tdongle::IsUsbDriveModeActive();
     return pw::OkStatus();
   }
 
@@ -561,6 +566,7 @@ void FillStorageInfo(const tdongle::StorageStatus& s,
   out.log_entries = s.log_entries;
   out.screenshots_saved = s.screenshots_saved;
   std::strncpy(out.last_error, s.last_error, sizeof(out.last_error) - 1);
+  out.usb_drive_mode = tdongle::IsUsbDriveModeActive();
 }
 
 class StorageService final
@@ -575,6 +581,12 @@ class StorageService final
   }
 
   pw::Status Mount(const tdongle_Empty&, tdongle_StorageInfo& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      FillStorageInfo(tdongle::GetStorageStatus(), response);
+      std::strncpy(response.last_error, "In USB Drive Mode; exit first",
+                   sizeof(response.last_error) - 1);
+      return pw::Status::FailedPrecondition();
+    }
     FillStorageInfo(tdongle::MountSdStorage(), response);
     state_.NotifyUpdated();
     return pw::OkStatus();
@@ -591,6 +603,9 @@ class StorageService final
 
   pw::Status SetLogging(const tdongle_SetLoggingRequest& request,
                         tdongle_StorageInfo& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      return pw::Status::FailedPrecondition();
+    }
     FillStorageInfo(
         tdongle::SetSdLogging(request.enabled, request.interval_s), response);
     state_.NotifyUpdated();
@@ -599,6 +614,9 @@ class StorageService final
 
   pw::Status LogSnapshotNow(const tdongle_Empty&,
                             tdongle_StorageInfo& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      return pw::Status::FailedPrecondition();
+    }
     const auto link = tdongle::QueryLinkQuality(/*measure_gateway_rtt=*/false);
     const int64_t uptime_s = k_uptime_get() / 1000;
     FillStorageInfo(tdongle::LogRfSnapshot(uptime_s, link), response);
@@ -608,6 +626,13 @@ class StorageService final
 
   pw::Status SaveScreenshot(const tdongle_Empty&,
                             tdongle_ScreenshotResponse& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      response = tdongle_ScreenshotResponse_init_zero;
+      response.ok = false;
+      std::strncpy(response.error, "In USB Drive Mode; exit first",
+                   sizeof(response.error) - 1);
+      return pw::OkStatus();
+    }
     const auto r = tdongle::SaveLcdScreenshot(screen_);
     response = tdongle_ScreenshotResponse_init_zero;
     response.ok = r.ok;
@@ -619,6 +644,13 @@ class StorageService final
 
   pw::Status SaveConfig(const tdongle_Empty&,
                         tdongle_SdActionResponse& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      response = tdongle_SdActionResponse_init_zero;
+      response.ok = false;
+      std::strncpy(response.message, "In USB Drive Mode; exit first",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
     const auto r = tdongle::SaveSdConfig(state_);
     response = tdongle_SdActionResponse_init_zero;
     response.ok = r.ok;
@@ -628,6 +660,13 @@ class StorageService final
 
   pw::Status LoadConfig(const tdongle_Empty&,
                         tdongle_SdActionResponse& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      response = tdongle_SdActionResponse_init_zero;
+      response.ok = false;
+      std::strncpy(response.message, "In USB Drive Mode; exit first",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
     const auto r = tdongle::LoadSdConfig(state_);
     response = tdongle_SdActionResponse_init_zero;
     response.ok = r.ok;
@@ -638,6 +677,10 @@ class StorageService final
 
   void ListFiles(const tdongle_SdPathRequest& request,
                  ServerWriter<tdongle_SdFileEntry>& writer) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      writer.Finish(pw::Status::FailedPrecondition()).IgnoreError();
+      return;
+    }
     const int rc = tdongle::ListSdDirectory(
         request.path, [&](const tdongle::SdFileItem& item) {
           tdongle_SdFileEntry msg = tdongle_SdFileEntry_init_zero;
@@ -659,6 +702,10 @@ class StorageService final
 
   void ReadFile(const tdongle_SdPathRequest& request,
                 ServerWriter<tdongle_SdFileChunk>& writer) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      writer.Finish(pw::Status::FailedPrecondition()).IgnoreError();
+      return;
+    }
     const int rc = tdongle::ReadSdFile(
         request.path,
         [&](uint32_t offset, const uint8_t* data, size_t len, bool eof) {
@@ -685,10 +732,51 @@ class StorageService final
 
   pw::Status DeleteFile(const tdongle_SdPathRequest& request,
                         tdongle_SdActionResponse& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      response = tdongle_SdActionResponse_init_zero;
+      response.ok = false;
+      std::strncpy(response.message, "In USB Drive Mode; exit first",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
     const auto r = tdongle::DeleteSdFile(request.path);
     response = tdongle_SdActionResponse_init_zero;
     response.ok = r.ok;
     std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status EnterUsbDriveMode(const tdongle_Empty&,
+                               tdongle_SdActionResponse& response) {
+    response = tdongle_SdActionResponse_init_zero;
+    if (tdongle::IsUsbDriveModeActive()) {
+      response.ok = true;
+      std::strncpy(response.message, "Already in USB Drive Mode",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
+    PW_LOG_WARN("RPC EnterUsbDriveMode: unmounting /SD: and rebooting to USB MSC");
+    tdongle::ScheduleEnterUsbDriveMode();
+    response.ok = true;
+    std::strncpy(response.message, "Rebooting into USB Drive Mode...",
+                 sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status ExitUsbDriveMode(const tdongle_Empty&,
+                              tdongle_SdActionResponse& response) {
+    response = tdongle_SdActionResponse_init_zero;
+    if (!tdongle::IsUsbDriveModeActive()) {
+      response.ok = true;
+      std::strncpy(response.message, "Already in RF Lab Mode",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
+    PW_LOG_WARN("RPC ExitUsbDriveMode: disconnecting USB MSC and rebooting to RF Lab");
+    tdongle::ScheduleExitUsbDriveMode();
+    response.ok = true;
+    std::strncpy(response.message, "Rebooting into RF Lab Mode...",
+                 sizeof(response.message) - 1);
     return pw::OkStatus();
   }
 
@@ -788,14 +876,15 @@ void RpcThreadEntry(void*, void*, void*) {
 extern "C" {
 
 void tdongle_uart_write_raw(const uint8_t* data, size_t len) {
-  if (!device_is_ready(kRpcUart) || data == nullptr || len == 0) {
+  if (g_rpc_uart == nullptr || !device_is_ready(g_rpc_uart) ||
+      data == nullptr || len == 0) {
     return;
   }
   if (!g_in_panic) {
     k_mutex_lock(&g_tx_mutex, K_FOREVER);
   }
   for (size_t i = 0; i < len; ++i) {
-    uart_poll_out(kRpcUart, data[i]);
+    uart_poll_out(g_rpc_uart, data[i]);
   }
   if (!g_in_panic) {
     k_mutex_unlock(&g_tx_mutex);
@@ -819,7 +908,13 @@ LOG_BACKEND_DEFINE(hdlc_log, g_hdlc_log_api, true);
 
 namespace tdongle {
 
-void StartRpcServer(DongleState& state, const Screen& screen) {
+void StartRpcServer(DongleState& state,
+                    const Screen& screen,
+                    const device* uart_dev) {
+  g_rpc_uart = (uart_dev != nullptr)
+                   ? uart_dev
+                   : DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+
   static DongleService dongle_service(state, screen);
   static RadioService radio_service(state);
   static StorageService storage_service(state, screen);
@@ -829,13 +924,13 @@ void StartRpcServer(DongleState& state, const Screen& screen) {
   k_work_init_delayable(&g_bootrom_work, BootromWorkHandler);
   k_work_init_delayable(&g_enter_shell_work, EnterShellWorkHandler);
 
-  if (!device_is_ready(kRpcUart)) {
+  if (g_rpc_uart == nullptr || !device_is_ready(g_rpc_uart)) {
     PW_LOG_ERROR("RPC UART not ready");
     return;
   }
 
-  uart_irq_callback_user_data_set(kRpcUart, UartRxIsr, nullptr);
-  uart_irq_rx_enable(kRpcUart);
+  uart_irq_callback_user_data_set(g_rpc_uart, UartRxIsr, nullptr);
+  uart_irq_rx_enable(g_rpc_uart);
 
   k_thread_create(&g_rpc_thread,
                   g_rpc_stack,

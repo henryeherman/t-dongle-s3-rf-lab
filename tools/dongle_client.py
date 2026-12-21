@@ -78,15 +78,19 @@ DEFAULT_BAUD = int(os.environ.get("TDONGLE_BAUD", "115200"))
 
 
 def detect_port(explicit: str | None = None) -> str:
-    """Returns explicit port, TDONGLE_PORT, or auto-detected Espressif USB-JTAG."""
+    """Returns explicit port, TDONGLE_PORT, or auto-detected T-Dongle port."""
     if explicit:
         return explicit
     env_port = os.environ.get("TDONGLE_PORT")
     if env_port:
         return env_port
-    matches = sorted(glob.glob("/dev/serial/by-id/usb-Espressif_USB_JTAG*"))
-    if matches:
-        return os.path.realpath(matches[0])
+    for pattern in (
+        "/dev/serial/by-id/usb-Espressif_USB_JTAG*",
+        "/dev/serial/by-id/usb-LilyGO_T-Dongle*",
+    ):
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return os.path.realpath(matches[0])
     return "/dev/ttyACM1"
 
 
@@ -416,6 +420,18 @@ class DongleClient:
         res = self.storage.DeleteFile(path=path, pw_rpc_timeout_s=timeout_s)
         if res.status is not Status.OK:
             raise RuntimeError(f"Storage.DeleteFile failed: {res.status}")
+        return res.response
+
+    def enter_usb_drive_mode(self, timeout_s: float = 5.0):
+        res = self.storage.EnterUsbDriveMode(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.EnterUsbDriveMode failed: {res.status}")
+        return res.response
+
+    def exit_usb_drive_mode(self, timeout_s: float = 5.0):
+        res = self.storage.ExitUsbDriveMode(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.ExitUsbDriveMode failed: {res.status}")
         return res.response
 
     def close(self) -> None:

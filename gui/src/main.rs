@@ -124,6 +124,9 @@ impl eframe::App for DongleApp {
             dongle_view,
             uptime_s,
             ipv4,
+            usb_drive_mode,
+            storage_snap,
+            sd_notice,
             lcd_snapshot,
             shell_history,
             logs_snapshot,
@@ -139,6 +142,11 @@ impl eframe::App for DongleApp {
                 .as_ref()
                 .map(|s| s.ipv4.clone())
                 .unwrap_or_default();
+            let usb_mode = st
+                .status
+                .as_ref()
+                .map(|s| s.usb_drive_mode)
+                .unwrap_or(false);
             (
                 st.connected,
                 st.active_port.clone(),
@@ -148,6 +156,9 @@ impl eframe::App for DongleApp {
                 dv,
                 up,
                 ip,
+                usb_mode,
+                st.storage.clone(),
+                st.sd_notice.clone(),
                 st.lcd_frame.clone(),
                 st.shell_history.clone(),
                 st.logs.iter().cloned().collect::<Vec<_>>(),
@@ -201,7 +212,12 @@ impl eframe::App for DongleApp {
                     );
                     ui.separator();
 
-                    let (dot_col, status_txt) = if connected {
+                    let (dot_col, status_txt) = if connected && usb_drive_mode {
+                        (
+                            Color32::from_rgb(56, 189, 248),
+                            format!("USB Drive Mode ({active_port})"),
+                        )
+                    } else if connected {
                         (
                             Color32::from_rgb(74, 222, 128),
                             format!("Connected ({active_port})"),
@@ -458,7 +474,112 @@ impl eframe::App for DongleApp {
                     ui.separator();
                     ui.add_space(6.0);
 
-                    // 5. Bootloader (2-step arm to prevent accidental click)
+                    // 5. microSD Card & Switchable USB Flash Drive Mode
+                    ui.strong("microSD & USB Flash Drive");
+                    ui.add_space(4.0);
+                    if usb_drive_mode {
+                        ui.label(
+                            RichText::new("● USB Flash Drive Active (host owns SD)")
+                                .small()
+                                .color(Color32::from_rgb(56, 189, 248)),
+                        );
+                        ui.add_space(4.0);
+                        if ui
+                            .button(
+                                RichText::new("⏏ Exit USB Drive → RF Lab")
+                                    .strong()
+                                    .color(Color32::from_rgb(74, 222, 128)),
+                            )
+                            .on_hover_text(
+                                "Safely eject the drive in your OS first, then click to reboot back into RF Lab mode",
+                            )
+                            .clicked()
+                        {
+                            self.worker.send(UiCommand::ExitUsbDriveMode);
+                        }
+                    } else {
+                        if let Some(ref sd) = storage_snap {
+                            if sd.mounted {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "SD Mounted: {} / {} MB free{}",
+                                        sd.free_mb,
+                                        sd.total_mb,
+                                        if sd.logging_enabled {
+                                            format!("  •  REC ({} rows)", sd.log_entries)
+                                        } else {
+                                            String::new()
+                                        }
+                                    ))
+                                    .small()
+                                    .color(if sd.logging_enabled {
+                                        Color32::from_rgb(250, 204, 21)
+                                    } else {
+                                        Color32::from_rgb(74, 222, 128)
+                                    }),
+                                );
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    let log_lbl = if sd.logging_enabled {
+                                        "Stop CSV Log"
+                                    } else {
+                                        "Start CSV Log"
+                                    };
+                                    if ui.button(log_lbl).clicked() {
+                                        self.worker.send(UiCommand::SdSetLogging {
+                                            enabled: !sd.logging_enabled,
+                                            interval_s: 0,
+                                        });
+                                    }
+                                    if ui.button("Log Now").clicked() {
+                                        self.worker.send(UiCommand::SdLogSnapshotNow);
+                                    }
+                                    if ui.button("BMP → SD").clicked() {
+                                        self.worker.send(UiCommand::SdSaveScreenshot);
+                                    }
+                                    if ui.button("Save Cfg").clicked() {
+                                        self.worker.send(UiCommand::SdSaveConfig);
+                                    }
+                                });
+                            } else {
+                                ui.label(
+                                    RichText::new("No microSD card mounted")
+                                        .small()
+                                        .weak(),
+                                );
+                            }
+                        }
+                        ui.add_space(4.0);
+                        ui.add_enabled_ui(connected, |ui| {
+                            if ui
+                                .button(
+                                    RichText::new("💾 Switch to USB Flash Drive Mode")
+                                        .color(Color32::from_rgb(56, 189, 248))
+                                        .strong(),
+                                )
+                                .on_hover_text(
+                                    "Unmounts /SD: and reboots into Composite USB Mass Storage + CDC-ACM RPC mode",
+                                )
+                                .clicked()
+                            {
+                                self.worker.send(UiCommand::EnterUsbDriveMode);
+                            }
+                        });
+                    }
+                    if let Some(ref note) = sd_notice {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(note)
+                                .small()
+                                .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                    }
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    // 6. Bootloader (2-step arm to prevent accidental click)
                     ui.strong("Device Control");
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -592,16 +713,59 @@ impl eframe::App for DongleApp {
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let st = self.worker.state.lock().unwrap();
-                    draw_hd_view(
-                        ui,
-                        ctx,
-                        self.active_view,
-                        &st,
-                        &mut self.view_ui,
-                        &self.worker,
-                        time_s,
-                    );
+                    if usb_drive_mode {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(18, 34, 52))
+                            .corner_radius(10.0)
+                            .inner_margin(egui::Margin::same(20))
+                            .stroke(Stroke::new(1.5_f32, Color32::from_rgb(56, 189, 248)))
+                            .show(ui, |ui| {
+                                ui.heading(
+                                    RichText::new("USB Flash Drive Mode Active")
+                                        .color(Color32::from_rgb(56, 189, 248))
+                                        .strong(),
+                                );
+                                ui.add_space(6.0);
+                                ui.label(
+                                    "The 8 GB microSD card is currently exposed to your computer as a standard USB Mass Storage flash drive (LilyGO T-Dongle S3).",
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(
+                                        "Browse /logs/*.csv, /shots/*.bmp, and config.ini in your file manager. When finished, safely eject the drive in your OS, then click 'Exit USB Drive → RF Lab' (or press BOOT on the dongle).",
+                                    )
+                                    .weak(),
+                                );
+                                ui.add_space(12.0);
+                                if ui
+                                    .button(
+                                        RichText::new("⏏ Exit USB Drive → RF Lab")
+                                            .size(15.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(74, 222, 128)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.worker.send(UiCommand::ExitUsbDriveMode);
+                                }
+                            });
+                        return;
+                    }
+                    let jump = {
+                        let st = self.worker.state.lock().unwrap();
+                        draw_hd_view(
+                            ui,
+                            ctx,
+                            self.active_view,
+                            &st,
+                            &mut self.view_ui,
+                            &self.worker,
+                            time_s,
+                        )
+                    };
+                    if let Some(next_view) = jump {
+                        self.active_view = next_view;
+                    }
                 });
             });
     }

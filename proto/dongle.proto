@@ -51,6 +51,7 @@ message StatusResponse {
   string pet_mood = 11;
   bool sd_mounted = 12;
   bool sd_logging = 13;
+  bool usb_drive_mode = 14;
 }
 
 message SetPetRequest {
@@ -232,6 +233,7 @@ message StorageInfo {
   uint32 log_entries = 7;
   uint32 screenshots_saved = 8;
   string last_error = 9;
+  bool usb_drive_mode = 10;
 }
 
 message SetLoggingRequest {
@@ -281,4 +283,8 @@ service Storage {
   rpc ListFiles(SdPathRequest) returns (stream SdFileEntry);
   rpc ReadFile(SdPathRequest) returns (stream SdFileChunk);
   rpc DeleteFile(SdPathRequest) returns (SdActionResponse);
+  // Safely unmounts /SD: and reboots into composite USB Mass Storage + CDC-ACM RPC mode.
+  rpc EnterUsbDriveMode(Empty) returns (SdActionResponse);
+  // From USB Drive Mode, cleanly disconnects USB MSC, syncs SD, and reboots to RF Lab mode.
+  rpc ExitUsbDriveMode(Empty) returns (SdActionResponse);
 }

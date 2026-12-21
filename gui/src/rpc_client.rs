@@ -28,7 +28,8 @@ pub fn list_candidate_ports() -> Vec<String> {
     ports
 }
 
-/// Auto-detects the Espressif USB-Serial/JTAG device path on Linux or via USB VID.
+/// Auto-detects the T-Dongle S3 serial port in either RF Lab mode (Espressif
+/// USB-Serial/JTAG) or Composite USB Drive mode (LilyGO CDC-ACM).
 pub fn detect_espressif_port() -> Option<String> {
     if let Ok(entries) = std::fs::read_dir("/dev/serial/by-id") {
         let mut matches: Vec<PathBuf> = entries
@@ -37,7 +38,7 @@ pub fn detect_espressif_port() -> Option<String> {
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .map(|s| s.contains("Espressif_USB_JTAG"))
+                    .map(|s| s.contains("Espressif_USB_JTAG") || s.contains("LilyGO_T-Dongle"))
                     .unwrap_or(false)
             })
             .collect();
@@ -484,6 +485,73 @@ impl RpcClient {
             methods::GET_DISTANCE_ESTIMATE,
             &Empty {},
             Duration::from_secs(2),
+        )
+    }
+
+    // tdongle.Storage (microSD + switchable USB Flash Drive Mode)
+    pub fn get_storage_info(&mut self) -> Result<StorageInfo, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_GET_INFO,
+            &Empty {},
+            Duration::from_secs(3),
+        )
+    }
+
+    pub fn sd_set_logging(&mut self, enabled: bool, interval_s: u32) -> Result<StorageInfo, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_SET_LOGGING,
+            &SetLoggingRequest {
+                enabled,
+                interval_s,
+            },
+            Duration::from_secs(3),
+        )
+    }
+
+    pub fn sd_log_snapshot_now(&mut self) -> Result<StorageInfo, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_LOG_SNAPSHOT_NOW,
+            &Empty {},
+            Duration::from_secs(4),
+        )
+    }
+
+    pub fn sd_save_screenshot(&mut self) -> Result<ScreenshotResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_SAVE_SCREENSHOT,
+            &Empty {},
+            Duration::from_secs(5),
+        )
+    }
+
+    pub fn sd_save_config(&mut self) -> Result<SdActionResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_SAVE_CONFIG,
+            &Empty {},
+            Duration::from_secs(3),
+        )
+    }
+
+    pub fn enter_usb_drive_mode(&mut self) -> Result<SdActionResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_ENTER_USB_DRIVE_MODE,
+            &Empty {},
+            Duration::from_secs(3),
+        )
+    }
+
+    pub fn exit_usb_drive_mode(&mut self) -> Result<SdActionResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_EXIT_USB_DRIVE_MODE,
+            &Empty {},
+            Duration::from_secs(3),
         )
     }
 }

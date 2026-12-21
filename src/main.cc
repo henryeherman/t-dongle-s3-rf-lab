@@ -27,6 +27,7 @@
 #include "rpc_server.h"
 #include "screen.h"
 #include "sd_storage.h"
+#include "usb_drive.h"
 #include "wifi_analyzer.h"
 
 namespace {
@@ -49,6 +50,7 @@ std::atomic<bool> g_bg_log_busy{false};
 k_work g_bg_scan_work;
 k_work g_bg_ble_work;
 k_work g_bg_log_work;
+std::atomic<bool> g_fast_ble_track{false};
 
 void BgScanWorkHandler(k_work*) {
   if (tdongle::RunWifiScan(6000) == 0 && g_state_ptr != nullptr) {
@@ -57,7 +59,9 @@ void BgScanWorkHandler(k_work*) {
 }
 
 void BgBleWorkHandler(k_work*) {
-  if (tdongle::RunBleScan(3000) == 0 && g_state_ptr != nullptr) {
+  const int32_t dur_ms =
+      g_fast_ble_track.load(std::memory_order_acquire) ? 1800 : 3000;
+  if (tdongle::RunBleScan(dur_ms) == 0 && g_state_ptr != nullptr) {
     g_state_ptr->NotifyUpdated();
   }
 }
@@ -908,6 +912,20 @@ int main() {
   // Static: the 25 KiB framebuffer must not live on main's stack.
   static tdongle::Screen screen;
   g_state_ptr = &state;
+
+  const bool screen_ok = screen.Init().ok();
+  if (!screen_ok) {
+    PW_LOG_ERROR("Screen init failed; running without display");
+  }
+
+  // If USB Drive Mode was requested via RPC before reboot, enter Composite USB
+  // Mass Storage + CDC-ACM RPC mode BEFORE initializing Wi-Fi/BLE/FatFS.
+  if (tdongle::ConsumeUsbDriveBootRequest()) {
+    tdongle::RunUsbDriveMode(state, screen);
+  }
+
+  tdongle_usb_restore_jtag_phy();
+
   k_work_init(&g_bg_scan_work, BgScanWorkHandler);
   k_work_init(&g_bg_ble_work, BgBleWorkHandler);
   k_work_init(&g_bg_log_work, BgLogWorkHandler);
@@ -918,11 +936,6 @@ int main() {
   tdongle::StartRpcServer(state, screen);
 
   PW_LOG_INFO("T-Dongle S3 booting");
-
-  const bool screen_ok = screen.Init().ok();
-  if (!screen_ok) {
-    PW_LOG_ERROR("Screen init failed; running without display");
-  }
 
   const bool led_ok = device_is_ready(led_strip);
   if (!led_ok) {
@@ -1069,7 +1082,8 @@ int main() {
       }
 
       // Trigger background BLE scan on BLE view or Distance (BLE target) when stale.
-      const int64_t ble_interval = dist_needs_ble_scan ? 4 : kAutoScanIntervalS;
+      g_fast_ble_track.store(dist_needs_ble_scan, std::memory_order_release);
+      const int64_t ble_interval = dist_needs_ble_scan ? 2 : kAutoScanIntervalS;
       if (!tdongle::IsLanScanActive() && !tdongle::IsWifiScanActive() &&
           !tdongle::IsBleScanActive() &&
           (view == tdongle::DisplayView::kBle || dist_needs_ble_scan) &&
@@ -1172,10 +1186,47 @@ int main() {
 
     if (led_ok) {
       const tdongle::DeviceSnapshot snap = state.Snapshot();
-      led_rgb px =
-          snap.led_override
-              ? led_rgb{.r = snap.led_r, .g = snap.led_g, .b = snap.led_b}
-              : tdongle::PetMoodLedColor(current_mood, loop_tick);
+      led_rgb px{};
+      if (snap.led_override) {
+        px = led_rgb{.r = snap.led_r, .g = snap.led_g, .b = snap.led_b};
+      } else if (cur_view == tdongle::DisplayView::kDistance) {
+        // Hot-or-cold proximity beacon: faster & greener as target gets closer!
+        const auto d = tdongle::GetDistanceSnapshot();
+        uint32_t period = 32;
+        uint8_t br = 0, bg = 0, bb = 18;
+        if (d.valid) {
+          switch (d.zone) {
+            case tdongle::DistanceZone::kImmediate:
+              period = 6;
+              br = 0; bg = 42; bb = 8;
+              break;
+            case tdongle::DistanceZone::kNear:
+              period = 12;
+              br = 0; bg = 32; bb = 18;
+              break;
+            case tdongle::DistanceZone::kMid:
+              period = 20;
+              br = 28; bg = 22; bb = 0;
+              break;
+            case tdongle::DistanceZone::kFar:
+            default:
+              period = 32;
+              br = 4; bg = 8; bb = 28;
+              break;
+          }
+        }
+        const uint32_t ph = loop_tick % period;
+        const uint32_t half = period / 2u;
+        const uint32_t tri = (ph < half) ? ph : (period - ph);
+        const uint32_t scale = 25u + (tri * 75u) / std::max<uint32_t>(1u, half);
+        px = led_rgb{
+            .r = static_cast<uint8_t>((br * scale) / 100u),
+            .g = static_cast<uint8_t>((bg * scale) / 100u),
+            .b = static_cast<uint8_t>((bb * scale) / 100u),
+        };
+      } else {
+        px = tdongle::PetMoodLedColor(current_mood, loop_tick);
+      }
       led_strip_update_rgb(led_strip, &px, 1);
     }
 

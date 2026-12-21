@@ -96,7 +96,8 @@ pub fn draw_hd_view(
     ui_state: &mut ViewUiState,
     worker: &WorkerHandle,
     time_s: f64,
-) {
+) -> Option<DisplayView> {
+    let mut jump_to = None;
     match view {
         DisplayView::Pet => draw_hd_pet(ui, st, worker, time_s),
         DisplayView::Overview => draw_hd_overview(ui, st),
@@ -105,8 +106,9 @@ pub fn draw_hd_view(
         DisplayView::Aps => draw_hd_aps(ui, st, ui_state, worker),
         DisplayView::Link => draw_hd_link(ui, st, worker),
         DisplayView::Distance => draw_hd_distance(ui, st, ui_state, worker, time_s),
-        DisplayView::Ble => draw_hd_ble(ui, st, ui_state, worker),
+        DisplayView::Ble => jump_to = draw_hd_ble(ui, st, ui_state, worker),
     }
+    jump_to
 }
 
 // ---------------------------------------------------------------------------
@@ -1082,8 +1084,215 @@ fn draw_hd_link(ui: &mut egui::Ui, st: &SharedState, worker: &WorkerHandle) {
 }
 
 // ---------------------------------------------------------------------------
-// 7. HD Distance / RF Proximity Radar View
+// 7. HD Distance / RF Proximity Radar + Excited BLE Device Finder Companion
 // ---------------------------------------------------------------------------
+
+/// Computes a continuous 0.0 (cold/far) -> 1.0 (hot/immediate) excitement level
+/// from smoothed RSSI, proximity zone, and closer/farther trend.
+fn proximity_excitement(est: Option<&DistanceEstimate>) -> f32 {
+    let Some(e) = est.filter(|e| e.valid) else {
+        return 0.0;
+    };
+    let rssi = e.rssi_ema_x10 as f32 / 10.0;
+    let base = ((rssi + 92.0) / 50.0).clamp(0.0, 1.0);
+    let zone_floor = match e.zone.as_str() {
+        "immediate" => 0.88_f32,
+        "near" => 0.62_f32,
+        "mid" => 0.34_f32,
+        _ => 0.10_f32,
+    };
+    let trend_bonus = match e.trend.as_str() {
+        "closer" => 0.10_f32,
+        "farther" => -0.08_f32,
+        _ => 0.0_f32,
+    };
+    (base.max(zone_floor) + trend_bonus).clamp(0.0, 1.0)
+}
+
+fn hot_cold_color(excite: f32) -> Color32 {
+    if excite >= 0.82 {
+        Color32::from_rgb(74, 222, 128) // neon green: FOUND IT!
+    } else if excite >= 0.58 {
+        Color32::from_rgb(45, 212, 191) // bright teal: HOT!
+    } else if excite >= 0.32 {
+        Color32::from_rgb(250, 204, 21) // warm yellow
+    } else if excite > 0.01 {
+        Color32::from_rgb(96, 165, 250) // cool blue
+    } else {
+        Color32::from_rgb(148, 163, 184) // searching gray
+    }
+}
+
+fn draw_excited_tracker_pet(
+    p: &egui::Painter,
+    rect: Rect,
+    species: PetSpecies,
+    excite: f32,
+    valid: bool,
+    accent: Color32,
+    time_s: f64,
+) {
+    p.rect_filled(rect, 8.0, Color32::from_rgb(10, 14, 22));
+
+    // Pulsing floor glow that expands & brightens as the target gets closer!
+    let glow_pulse = 0.85 + 0.15 * ((time_s * (2.5 + excite as f64 * 10.0)).sin() as f32);
+    let glow_r = (36.0 + excite * 44.0) * glow_pulse;
+    p.circle_filled(
+        Pos2::new(rect.center().x, rect.bottom() - 24.0),
+        glow_r,
+        accent.linear_multiply(0.08 + excite * 0.18),
+    );
+
+    // Bounce faster and higher as excitement increases!
+    let bounce_freq = 2.0 + excite as f64 * 12.0;
+    let bounce_amp = 2.0 + excite * 10.0;
+    let bob = if excite >= 0.65 {
+        // Energetic joyful hop (rectified sine)
+        -(((time_s * bounce_freq).sin().abs() as f32) * bounce_amp)
+    } else {
+        ((time_s * bounce_freq).sin() as f32) * bounce_amp
+    };
+    let wiggle_x = if excite >= 0.72 {
+        ((time_s * 16.0).sin() as f32) * (3.0 * (excite - 0.65) / 0.35)
+    } else {
+        0.0
+    };
+
+    let px = 6.5_f32;
+    let ox = rect.center().x - 12.0 * px + wiggle_x;
+    let oy = rect.center().y - 11.5 * px + bob;
+
+    let sprite = if species == PetSpecies::Kitten {
+        &KITTEN_SPRITE
+    } else {
+        &PUPPY_SPRITE
+    };
+    let (fur, stripe, cream, pink, outline) = if species == PetSpecies::Kitten {
+        (
+            Color32::from_rgb(245, 165, 66),
+            Color32::from_rgb(185, 95, 28),
+            Color32::from_rgb(255, 240, 210),
+            Color32::from_rgb(245, 130, 165),
+            Color32::from_rgb(45, 28, 18),
+        )
+    } else {
+        (
+            Color32::from_rgb(212, 162, 102),
+            Color32::from_rgb(122, 74, 38),
+            Color32::from_rgb(252, 238, 214),
+            Color32::from_rgb(240, 135, 160),
+            Color32::from_rgb(42, 26, 16),
+        )
+    };
+
+    for (row, line) in sprite.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            let c = match ch {
+                'O' => outline,
+                'F' => fur,
+                'S' => stripe,
+                'W' => cream,
+                'P' => pink,
+                'E' => Color32::from_rgb(25, 20, 20),
+                _ => continue,
+            };
+            let r = Rect::from_min_size(
+                Pos2::new(ox + col as f32 * px, oy + row as f32 * px),
+                Vec2::splat(px + 0.4),
+            );
+            p.rect_filled(r, 0.0, c);
+        }
+    }
+
+    // Expressive eyes that light up with excitement!
+    let eye_y = oy + 8.5 * px;
+    for eye_x in [ox + 8.5 * px, ox + 15.5 * px] {
+        if !valid || excite < 0.22 {
+            p.line_segment(
+                [Pos2::new(eye_x - 4.5, eye_y), Pos2::new(eye_x + 4.5, eye_y)],
+                Stroke::new(2.4_f32, outline),
+            );
+        } else if excite >= 0.58 {
+            p.line_segment(
+                [
+                    Pos2::new(eye_x - 5.0, eye_y + 2.5),
+                    Pos2::new(eye_x, eye_y - 3.5),
+                ],
+                Stroke::new(2.6_f32, outline),
+            );
+            p.line_segment(
+                [
+                    Pos2::new(eye_x, eye_y - 3.5),
+                    Pos2::new(eye_x + 5.0, eye_y + 2.5),
+                ],
+                Stroke::new(2.6_f32, outline),
+            );
+        } else {
+            let look_x = ((time_s * 2.5).sin() as f32) * 1.8;
+            p.circle_filled(Pos2::new(eye_x + look_x, eye_y), 4.2, outline);
+            p.circle_filled(
+                Pos2::new(eye_x + look_x - 1.4, eye_y - 1.4),
+                1.6,
+                Color32::WHITE,
+            );
+        }
+    }
+
+    // Rosy excited cheeks when warm/hot!
+    if excite >= 0.58 {
+        let blush = Color32::from_rgba_unmultiplied(244, 114, 182, (excite * 180.0) as u8);
+        p.circle_filled(Pos2::new(ox + 6.2 * px, oy + 11.2 * px), 4.2, blush);
+        p.circle_filled(Pos2::new(ox + 17.8 * px, oy + 11.2 * px), 4.2, blush);
+    }
+
+    // Orbiting excitement particles (sparkles, exclamation marks, hearts!)
+    if !valid {
+        let fy = rect.top() + 24.0 + ((time_s * 2.0).sin() as f32) * 4.0;
+        p.text(
+            Pos2::new(rect.right() - 28.0, fy),
+            egui::Align2::CENTER_CENTER,
+            "?",
+            FontId::proportional(18.0),
+            Color32::from_rgb(148, 163, 184),
+        );
+    } else if excite >= 0.80 {
+        for (i, sym) in ["<3", "*", "!", "<3", "*"].iter().enumerate() {
+            let ang = time_s * 2.6 + (i as f64) * 1.25;
+            let rx = 74.0 + ((time_s * 5.0 + i as f64).sin() as f32) * 8.0;
+            let ry = 56.0;
+            let pos = Pos2::new(
+                rect.center().x + (ang.cos() as f32) * rx,
+                rect.center().y - 6.0 + (ang.sin() as f32) * ry,
+            );
+            let col = if *sym == "<3" {
+                Color32::from_rgb(244, 114, 182)
+            } else {
+                Color32::from_rgb(250, 204, 21)
+            };
+            p.text(pos, egui::Align2::CENTER_CENTER, *sym, FontId::proportional(16.0), col);
+        }
+    } else if excite >= 0.55 {
+        for (dx, sym) in [(-64.0_f32, "!"), (64.0_f32, "*")] {
+            let fy = rect.top() + 34.0 + ((time_s * 6.0 + dx as f64).sin() as f32) * 6.0;
+            p.text(
+                Pos2::new(rect.center().x + dx, fy),
+                egui::Align2::CENTER_CENTER,
+                sym,
+                FontId::proportional(18.0),
+                accent,
+            );
+        }
+    } else {
+        let fy = rect.top() + 26.0 + ((time_s * 3.0).sin() as f32) * 5.0;
+        p.text(
+            Pos2::new(rect.right() - 28.0, fy),
+            egui::Align2::CENTER_CENTER,
+            "~",
+            FontId::proportional(18.0),
+            accent,
+        );
+    }
+}
 
 fn draw_hd_distance(
     ui: &mut egui::Ui,
@@ -1092,12 +1301,114 @@ fn draw_hd_distance(
     worker: &WorkerHandle,
     time_s: f64,
 ) {
-    ui.heading(RichText::new("RF Proximity Radar & Distance Estimator").size(22.0));
+    ui.horizontal(|ui| {
+        ui.heading(RichText::new("RF Proximity Radar & BLE Device Finder").size(22.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Scan BLE 5").clicked() {
+                worker.send(UiCommand::ScanBle);
+            }
+            if ui_state.dist_kind == DistanceTargetKind::Ble && !ui_state.dist_target.is_empty() {
+                if ui.button("Unlock Target").clicked() {
+                    ui_state.dist_kind = DistanceTargetKind::Auto;
+                    ui_state.dist_target.clear();
+                    worker.send(UiCommand::SetDistanceConfig {
+                        kind: DistanceTargetKind::Auto,
+                        target: String::new(),
+                        env: ui_state.dist_env,
+                        tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                    });
+                }
+            }
+        });
+    });
+    ui.add_space(6.0);
+
+    // Quick BLE Target Lock Bar (pick any discovered BLE device to track exclusively!)
+    card_frame().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Track Specific BLE Device:");
+            let current_lbl = if ui_state.dist_kind == DistanceTargetKind::Ble
+                && !ui_state.dist_target.is_empty()
+            {
+                st.ble_devices
+                    .iter()
+                    .find(|d| d.addr.eq_ignore_ascii_case(&ui_state.dist_target))
+                    .map(|d| {
+                        let nm = if !d.name.is_empty() {
+                            d.name.as_str()
+                        } else if !d.vendor.is_empty() {
+                            d.vendor.as_str()
+                        } else {
+                            "<unnamed>"
+                        };
+                        format!("{nm} ({}) {} dBm", d.addr, d.rssi)
+                    })
+                    .unwrap_or_else(|| format!("Locked: {}", ui_state.dist_target))
+            } else {
+                "Select a BLE device (or Scan BLE 5)...".to_string()
+            };
+
+            egui::ComboBox::from_id_salt("ble_tracker_combo")
+                .selected_text(current_lbl)
+                .width(340.0)
+                .show_ui(ui, |ui| {
+                    if st.ble_devices.is_empty() {
+                        ui.weak("No BLE devices scanned yet — click 'Scan BLE 5'");
+                    } else {
+                        for d in &st.ble_devices {
+                            let nm = if !d.name.is_empty() {
+                                d.name.as_str()
+                            } else if !d.vendor.is_empty() {
+                                d.vendor.as_str()
+                            } else {
+                                "<unnamed>"
+                            };
+                            let text = format!("{nm}  [{}]  {} dBm", d.addr, d.rssi);
+                            let selected = ui_state.dist_kind == DistanceTargetKind::Ble
+                                && ui_state.dist_target.eq_ignore_ascii_case(&d.addr);
+                            if ui.selectable_label(selected, text).clicked() {
+                                ui_state.dist_kind = DistanceTargetKind::Ble;
+                                ui_state.dist_target = d.addr.clone();
+                                worker.send(UiCommand::SetDistanceConfig {
+                                    kind: DistanceTargetKind::Ble,
+                                    target: d.addr.clone(),
+                                    env: ui_state.dist_env,
+                                    tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                                });
+                                worker.send(UiCommand::SetView(DisplayView::Distance));
+                            }
+                        }
+                    }
+                });
+
+            if ui_state.dist_kind == DistanceTargetKind::Ble && !ui_state.dist_target.is_empty() {
+                ui.label(
+                    RichText::new("● LOCKED")
+                        .strong()
+                        .color(Color32::from_rgb(74, 222, 128)),
+                );
+            }
+        });
+    });
     ui.add_space(8.0);
 
     let est = st.distance.as_ref();
     let valid = est.map(|e| e.valid).unwrap_or(false);
     let zone = est.map(|e| e.zone.as_str()).unwrap_or("unknown");
+    let trend = est.map(|e| e.trend.as_str()).unwrap_or("steady");
+    let excite = proximity_excitement(est);
+    let hcol = hot_cold_color(excite);
+    let species = st
+        .status
+        .as_ref()
+        .map(|s| PetSpecies::from_i32(s.pet_species))
+        .unwrap_or(PetSpecies::Kitten);
+    let pet_name = if species == PetSpecies::Kitten {
+        "Mochi"
+    } else {
+        "Biscuit"
+    };
+
     let zcol = match zone {
         "immediate" | "near" => Color32::from_rgb(74, 222, 128),
         "mid" => Color32::from_rgb(250, 204, 21),
@@ -1106,13 +1417,13 @@ fn draw_hd_distance(
     };
 
     ui.columns(2, |cols| {
-        // Left: Crisp HD anti-aliased animated radar scope
+        // Left: Crisp HD animated radar scope (pulses faster & moves target blip inward!)
         card_frame().show(&mut cols[0], |ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(260.0, 250.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(260.0, 220.0), Sense::hover());
             let p = ui.painter();
             p.rect_filled(rect, 8.0, Color32::from_rgb(8, 14, 20));
             let c = rect.center();
-            let max_r = 104.0;
+            let max_r = 92.0;
 
             let grid_col = Color32::from_rgb(20, 56, 62);
             p.line_segment(
@@ -1140,138 +1451,212 @@ fn draw_hd_distance(
                 Stroke::new(2.0_f32, if near_or_closer { zcol } else { dim_ring }),
             );
 
-            // Smooth expanding pulse ring
-            let pulse_frac = (time_s * 0.65).fract() as f32;
+            // Expanding pulse ring accelerates as signal gets hotter!
+            let pulse_speed = 0.55 + excite as f64 * 1.65;
+            let pulse_frac = (time_s * pulse_speed).fract() as f32;
             let pulse_r = 8.0 + pulse_frac * (max_r - 8.0);
-            let pulse_alpha = ((1.0 - pulse_frac) * 200.0) as u8;
+            let pulse_alpha = ((1.0 - pulse_frac) * 210.0) as u8;
             p.circle_stroke(
                 c,
                 pulse_r,
                 Stroke::new(
                     2.0_f32,
-                    Color32::from_rgba_unmultiplied(34, 211, 238, pulse_alpha),
+                    Color32::from_rgba_unmultiplied(hcol.r(), hcol.g(), hcol.b(), pulse_alpha),
                 ),
             );
 
             // Rotating radar sweep line
-            let angle = (time_s * 1.4) as f32;
+            let angle = (time_s * (1.2 + excite as f64 * 2.2)) as f32;
             p.line_segment(
                 [c, Pos2::new(c.x + angle.cos() * max_r, c.y + angle.sin() * max_r)],
-                Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(34, 211, 238, 120)),
+                Stroke::new(
+                    1.6_f32,
+                    Color32::from_rgba_unmultiplied(hcol.r(), hcol.g(), hcol.b(), 140),
+                ),
             );
 
+            // Live target blip moves closer to bullseye as excitement rises!
             if valid {
-                p.circle_filled(c, 6.0, zcol);
+                let blip_r = (1.0 - excite) * (max_r * 0.82);
+                let blip_ang = (time_s * 0.35) as f32;
+                let blip_pos = Pos2::new(
+                    c.x + blip_ang.cos() * blip_r,
+                    c.y + blip_ang.sin() * blip_r,
+                );
+                let dot_r = 5.5 + excite * 3.5;
+                p.circle_filled(blip_pos, dot_r + 4.0, hcol.linear_multiply(0.28));
+                p.circle_filled(blip_pos, dot_r, hcol);
             }
         });
 
-        // Right: Readout + Target / Environment Controls
-        cols[1].vertical(|ui| {
-            card_frame().show(ui, |ui| {
-                if let Some(e) = est.filter(|e| e.valid) {
-                    let radio_tag = if e.is_ble { "BLE" } else { "Wi-Fi" };
-                    ui.label(
-                        RichText::new(format!("[{radio_tag}] {}  ({})", e.target_label, e.target_addr))
-                            .strong()
-                            .color(Color32::from_rgb(56, 189, 248)),
-                    );
-                    ui.add_space(4.0);
-                    let dist_m = e.distance_cm as f32 / 100.0;
-                    let dist_txt = if dist_m < 10.0 {
-                        format!("~{dist_m:.1} m")
-                    } else {
-                        format!("~{dist_m:.0} m")
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(dist_txt)
-                                .font(FontId::monospace(42.0))
-                                .strong()
-                                .color(zcol),
-                        );
-                        ui.add_space(12.0);
-                        ui.vertical(|ui| {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(e.zone.to_uppercase()).strong().color(zcol));
-                            let (t_lbl, t_col) = match e.trend.as_str() {
-                                "closer" => ("<< CLOSER", Color32::from_rgb(74, 222, 128)),
-                                "farther" => (">> FARTHER", Color32::from_rgb(251, 146, 60)),
-                                _ => ("== STEADY", Color32::from_rgb(56, 189, 248)),
-                            };
-                            ui.label(RichText::new(t_lbl).strong().color(t_col));
-                        });
-                    });
-                    ui.add_space(4.0);
-                    draw_rssi_bar(ui, e.rssi_raw, ui.available_width().max(180.0));
-                    ui.add_space(4.0);
-                    ui.weak(format!(
-                        "Band: {:.1}–{:.1} m  |  RSSI: {} dBm (EMA {:.1})  |  n={:.1} ({})  |  P1m={} dBm",
-                        e.min_distance_cm as f32 / 100.0,
-                        e.max_distance_cm as f32 / 100.0,
-                        e.rssi_raw,
-                        e.rssi_ema_x10 as f32 / 10.0,
-                        e.path_loss_n_x10 as f32 / 10.0,
-                        e.env,
-                        e.tx_power_1m_dbm,
-                    ));
-                } else {
-                    ui.label("Searching for RF target...");
-                }
-            });
+        // Right: Live Excited Pet Companion (Hot-or-Cold Finder!)
+        card_frame().show(&mut cols[1], |ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(260.0, 175.0), Sense::hover());
+            draw_excited_tracker_pet(ui.painter(), rect, species, excite, valid, hcol, time_s);
 
-            ui.add_space(8.0);
-            card_frame().show(ui, |ui| {
-                ui.strong("Target & Path-Loss Calibration");
-                ui.add_space(6.0);
-                let mut changed = false;
-                ui.horizontal(|ui| {
-                    ui.label("Radio:");
-                    for (k, lbl) in [
-                        (DistanceTargetKind::Auto, "Auto"),
-                        (DistanceTargetKind::Wifi, "Wi-Fi"),
-                        (DistanceTargetKind::Ble, "BLE"),
-                    ] {
-                        if ui.selectable_label(ui_state.dist_kind == k, lbl).clicked() {
-                            ui_state.dist_kind = k;
-                            changed = true;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Env:");
-                    for (env, lbl) in [
-                        (DistanceEnv::Indoor, "Indoor (2.7)"),
-                        (DistanceEnv::Open, "Open (2.0)"),
-                        (DistanceEnv::Dense, "Dense (3.5)"),
-                    ] {
-                        if ui.selectable_label(ui_state.dist_env == env, lbl).clicked() {
-                            ui_state.dist_env = env;
-                            changed = true;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Filter:");
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut ui_state.dist_target)
-                            .hint_text("SSID, MAC, or BLE name (blank=strongest)")
-                            .desired_width(180.0),
+            ui.add_space(6.0);
+            let cheer = if !valid {
+                format!("{pet_name}: Sniffing for target...")
+            } else if excite >= 0.82 {
+                if species == PetSpecies::Kitten {
+                    format!("{pet_name}: PURR!! RIGHT HERE!! FOUND IT!!")
+                } else {
+                    format!("{pet_name}: WOOF!! RIGHT HERE!! FOUND IT!!")
+                }
+            } else if excite >= 0.58 {
+                if trend == "closer" {
+                    format!("{pet_name}: GETTING HOTTER!! KEEP GOING <<")
+                } else {
+                    format!("{pet_name}: SO WARM! Almost right on top of it!")
+                }
+            } else if excite >= 0.32 {
+                if trend == "closer" {
+                    format!("{pet_name}: Warmer! Following the trail <<")
+                } else if trend == "farther" {
+                    format!("{pet_name}: Wait — getting colder >> turn around!")
+                } else {
+                    format!("{pet_name}: Caught the scent! Walk around...")
+                }
+            } else {
+                format!("{pet_name}: Faint signal — cold! Keep searching...")
+            };
+            ui.label(RichText::new(cheer).strong().color(hcol));
+
+            // Continuous COLD -> HOT excitement thermometer bar
+            let (bar_rect, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width().max(180.0), 12.0),
+                Sense::hover(),
+            );
+            let bp = ui.painter();
+            bp.rect_filled(bar_rect, 6.0, Color32::from_rgb(20, 28, 40));
+            let fill_w = (bar_rect.width() * excite).max(4.0);
+            bp.rect_filled(
+                Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height())),
+                6.0,
+                hcol,
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("COLD").small().color(Color32::from_rgb(96, 165, 250)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("HOT ({}%)", (excite * 100.0).round() as i32))
+                            .small()
+                            .strong()
+                            .color(hcol),
                     );
-                    if ui.button("Apply").clicked()
-                        || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    {
+                });
+            });
+        });
+    });
+
+    ui.add_space(8.0);
+    ui.columns(2, |cols| {
+        // Bottom-left: Big distance readout
+        card_frame().show(&mut cols[0], |ui| {
+            if let Some(e) = est.filter(|e| e.valid) {
+                let radio_tag = if e.is_ble { "BLE" } else { "Wi-Fi" };
+                ui.label(
+                    RichText::new(format!("[{radio_tag}] {}  ({})", e.target_label, e.target_addr))
+                        .strong()
+                        .color(Color32::from_rgb(56, 189, 248)),
+                );
+                ui.add_space(4.0);
+                let dist_m = e.distance_cm as f32 / 100.0;
+                let dist_txt = if dist_m < 10.0 {
+                    format!("~{dist_m:.1} m")
+                } else {
+                    format!("~{dist_m:.0} m")
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(dist_txt)
+                            .font(FontId::monospace(40.0))
+                            .strong()
+                            .color(zcol),
+                    );
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(e.zone.to_uppercase()).strong().color(zcol));
+                        let (t_lbl, t_col) = match e.trend.as_str() {
+                            "closer" => ("<< CLOSER", Color32::from_rgb(74, 222, 128)),
+                            "farther" => (">> FARTHER", Color32::from_rgb(251, 146, 60)),
+                            _ => ("== STEADY", Color32::from_rgb(56, 189, 248)),
+                        };
+                        ui.label(RichText::new(t_lbl).strong().color(t_col));
+                    });
+                });
+                ui.add_space(4.0);
+                draw_rssi_bar(ui, e.rssi_raw, ui.available_width().max(180.0));
+                ui.add_space(4.0);
+                ui.weak(format!(
+                    "Band: {:.1}–{:.1} m | RSSI: {} dBm (EMA {:.1}) | n={:.1} ({}) | P1m={} dBm",
+                    e.min_distance_cm as f32 / 100.0,
+                    e.max_distance_cm as f32 / 100.0,
+                    e.rssi_raw,
+                    e.rssi_ema_x10 as f32 / 10.0,
+                    e.path_loss_n_x10 as f32 / 10.0,
+                    e.env,
+                    e.tx_power_1m_dbm,
+                ));
+            } else {
+                ui.label("Searching for locked RF target...");
+                ui.weak("Tip: BLE devices advertise every 0.1–2s. Keep walking or click 'Scan BLE 5'.");
+            }
+        });
+
+        // Bottom-right: Path-loss & manual target filter
+        card_frame().show(&mut cols[1], |ui| {
+            ui.strong("Target & Path-Loss Calibration");
+            ui.add_space(6.0);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label("Radio:");
+                for (k, lbl) in [
+                    (DistanceTargetKind::Auto, "Auto"),
+                    (DistanceTargetKind::Wifi, "Wi-Fi"),
+                    (DistanceTargetKind::Ble, "BLE"),
+                ] {
+                    if ui.selectable_label(ui_state.dist_kind == k, lbl).clicked() {
+                        ui_state.dist_kind = k;
                         changed = true;
                     }
-                });
-                if changed {
-                    worker.send(UiCommand::SetDistanceConfig {
-                        kind: ui_state.dist_kind,
-                        target: ui_state.dist_target.clone(),
-                        env: ui_state.dist_env,
-                        tx_power_1m_dbm: ui_state.dist_tx_p1m,
-                    });
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label("Env:");
+                for (env, lbl) in [
+                    (DistanceEnv::Indoor, "Indoor (2.7)"),
+                    (DistanceEnv::Open, "Open (2.0)"),
+                    (DistanceEnv::Dense, "Dense (3.5)"),
+                ] {
+                    if ui.selectable_label(ui_state.dist_env == env, lbl).clicked() {
+                        ui_state.dist_env = env;
+                        changed = true;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Filter:");
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut ui_state.dist_target)
+                        .hint_text("SSID, MAC, or BLE name (blank=strongest)")
+                        .desired_width(180.0),
+                );
+                if ui.button("Apply").clicked()
+                    || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
+                    changed = true;
+                }
+            });
+            if changed {
+                worker.send(UiCommand::SetDistanceConfig {
+                    kind: ui_state.dist_kind,
+                    target: ui_state.dist_target.clone(),
+                    env: ui_state.dist_env,
+                    tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                });
+            }
         });
     });
 }
@@ -1285,7 +1670,8 @@ fn draw_hd_ble(
     st: &SharedState,
     ui_state: &mut ViewUiState,
     worker: &WorkerHandle,
-) {
+) -> Option<DisplayView> {
+    let mut jump_to = None;
     ui.horizontal(|ui| {
         ui.heading(
             RichText::new(format!("Passive BLE 5 Observer ({})", st.ble_devices.len())).size(22.0),
@@ -1307,7 +1693,7 @@ fn draw_hd_ble(
         card_frame().show(ui, |ui| {
             ui.label("No BLE 5 devices scanned yet in this GUI session — click 'Scan BLE 5'.");
         });
-        return;
+        return None;
     }
 
     let filter_lc = ui_state.ble_filter.to_lowercase();
@@ -1338,6 +1724,8 @@ fn draw_hd_ble(
                         {
                             continue;
                         }
+                        let is_locked = ui_state.dist_kind == DistanceTargetKind::Ble
+                            && ui_state.dist_target.eq_ignore_ascii_case(&d.addr);
                         ui.strong(label);
                         ui.label(RichText::new(&d.addr).monospace().small());
                         ui.label(if d.addr_type == "public" { "Public" } else { "Random" });
@@ -1348,7 +1736,14 @@ fn draw_hd_ble(
                                 .color(rssi_color(d.rssi)),
                         );
                         ui.label(format!("{}", d.packets));
-                        if ui.small_button("Track").clicked() {
+                        let btn_text = if is_locked {
+                            RichText::new("Tracking ✓")
+                                .strong()
+                                .color(Color32::from_rgb(74, 222, 128))
+                        } else {
+                            RichText::new("Track").color(Color32::from_rgb(56, 189, 248))
+                        };
+                        if ui.small_button(btn_text).clicked() {
                             let target = d.addr.clone();
                             ui_state.dist_kind = DistanceTargetKind::Ble;
                             ui_state.dist_target = target.clone();
@@ -1359,10 +1754,12 @@ fn draw_hd_ble(
                                 tx_power_1m_dbm: ui_state.dist_tx_p1m,
                             });
                             worker.send(UiCommand::SetView(DisplayView::Distance));
+                            jump_to = Some(DisplayView::Distance);
                         }
                         ui.end_row();
                     }
                 });
         });
     });
+    jump_to
 }

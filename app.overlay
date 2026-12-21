@@ -1,4 +1,13 @@
-/* Enable the ESP32-S3 Wi-Fi peripheral (omitted from upstream tdongle_s3 DTS). */
+/* Enable ESP32-S3 Wi-Fi and USB-OTG (for switchable USB Mass Storage + CDC-ACM mode). */
 &wifi {
 	status = "okay";
+};
+
+zephyr_udc0: &usb_otg {
+	status = "okay";
+
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "T-Dongle USB CDC-ACM";
+	};
 };

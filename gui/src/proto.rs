@@ -22,6 +22,7 @@ pub const fn hash_65599(s: &str) -> u32 {
 pub const CHANNEL_ID: u32 = 1;
 pub const SVC_DONGLE: u32 = hash_65599("tdongle.Dongle");
 pub const SVC_RADIO: u32 = hash_65599("tdongle.Radio");
+pub const SVC_STORAGE: u32 = hash_65599("tdongle.Storage");
 
 pub mod methods {
     use super::hash_65599;
@@ -45,6 +46,18 @@ pub mod methods {
     pub const SCAN_BLE: u32 = hash_65599("ScanBle");
     pub const SET_DISTANCE_CONFIG: u32 = hash_65599("SetDistanceConfig");
     pub const GET_DISTANCE_ESTIMATE: u32 = hash_65599("GetDistanceEstimate");
+
+    // tdongle.Storage
+    pub const STORAGE_GET_INFO: u32 = hash_65599("GetInfo");
+    pub const STORAGE_MOUNT: u32 = hash_65599("Mount");
+    pub const STORAGE_UNMOUNT: u32 = hash_65599("Unmount");
+    pub const STORAGE_SET_LOGGING: u32 = hash_65599("SetLogging");
+    pub const STORAGE_LOG_SNAPSHOT_NOW: u32 = hash_65599("LogSnapshotNow");
+    pub const STORAGE_SAVE_SCREENSHOT: u32 = hash_65599("SaveScreenshot");
+    pub const STORAGE_SAVE_CONFIG: u32 = hash_65599("SaveConfig");
+    pub const STORAGE_LOAD_CONFIG: u32 = hash_65599("LoadConfig");
+    pub const STORAGE_ENTER_USB_DRIVE_MODE: u32 = hash_65599("EnterUsbDriveMode");
+    pub const STORAGE_EXIT_USB_DRIVE_MODE: u32 = hash_65599("ExitUsbDriveMode");
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +209,64 @@ pub struct StatusResponse {
     pub pet_species: i32,
     #[prost(string, tag = "11")]
     pub pet_mood: String,
+    #[prost(bool, tag = "12")]
+    pub sd_mounted: bool,
+    #[prost(bool, tag = "13")]
+    pub sd_logging: bool,
+    #[prost(bool, tag = "14")]
+    pub usb_drive_mode: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct StorageInfo {
+    #[prost(bool, tag = "1")]
+    pub mounted: bool,
+    #[prost(uint32, tag = "2")]
+    pub total_mb: u32,
+    #[prost(uint32, tag = "3")]
+    pub free_mb: u32,
+    #[prost(bool, tag = "4")]
+    pub logging_enabled: bool,
+    #[prost(uint32, tag = "5")]
+    pub log_interval_s: u32,
+    #[prost(string, tag = "6")]
+    pub active_log_file: String,
+    #[prost(uint32, tag = "7")]
+    pub log_entries: u32,
+    #[prost(uint32, tag = "8")]
+    pub screenshots_saved: u32,
+    #[prost(string, tag = "9")]
+    pub last_error: String,
+    #[prost(bool, tag = "10")]
+    pub usb_drive_mode: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SetLoggingRequest {
+    #[prost(bool, tag = "1")]
+    pub enabled: bool,
+    #[prost(uint32, tag = "2")]
+    pub interval_s: u32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ScreenshotResponse {
+    #[prost(bool, tag = "1")]
+    pub ok: bool,
+    #[prost(string, tag = "2")]
+    pub path: String,
+    #[prost(uint32, tag = "3")]
+    pub size_bytes: u32,
+    #[prost(string, tag = "4")]
+    pub error: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SdActionResponse {
+    #[prost(bool, tag = "1")]
+    pub ok: bool,
+    #[prost(string, tag = "2")]
+    pub message: String,
 }
 
 #[derive(Clone, PartialEq, Message)]

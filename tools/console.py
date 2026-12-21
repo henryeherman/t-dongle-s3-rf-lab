@@ -414,6 +414,14 @@ def run_cli_oneshot(client: DongleClient, args: argparse.Namespace) -> int:
         res = client.sd_delete(args.sd_rm)
         print(res.message)
         return 0 if res.ok else 1
+    if args.usb_drive:
+        res = client.enter_usb_drive_mode()
+        print(res.message)
+        return 0 if res.ok else 1
+    if args.usb_exit:
+        res = client.exit_usb_drive_mode()
+        print(res.message)
+        return 0 if res.ok else 1
     return 0
 
 
@@ -504,6 +512,16 @@ def main() -> int:
     parser.add_argument("--sd-get", default=None, help="Download a file from /SD:/<path>")
     parser.add_argument("-o", "--out", default=None, help="Output file path for --sd-get")
     parser.add_argument("--sd-rm", default=None, help="Delete a file at /SD:/<path>")
+    parser.add_argument(
+        "--usb-drive",
+        action="store_true",
+        help="Unmount /SD: and reboot into Composite USB Flash Drive + CDC-ACM RPC mode",
+    )
+    parser.add_argument(
+        "--usb-exit",
+        action="store_true",
+        help="Exit USB Flash Drive mode cleanly and reboot back into RF Lab mode",
+    )
     args = parser.parse_args()
 
     if args.shell:
@@ -534,6 +552,8 @@ def main() -> int:
             args.sd_ls is not None,
             args.sd_get is not None,
             args.sd_rm is not None,
+            args.usb_drive,
+            args.usb_exit,
         ]
     )
 
@@ -607,6 +627,8 @@ def main() -> int:
             "sd_ls": client.sd_list,
             "sd_read": client.sd_read,
             "sd_save_cfg": client.sd_save_config,
+            "usb_drive": client.enter_usb_drive_mode,
+            "usb_exit": client.exit_usb_drive_mode,
             "shell_mode": lambda: client.set_console_mode(zephyr_shell=True),
             "bootrom": client.reboot_to_bootloader,
         }
