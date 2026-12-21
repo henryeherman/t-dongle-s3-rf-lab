@@ -49,6 +49,8 @@ message StatusResponse {
   DisplayView active_view = 9;
   PetSpecies pet_species = 10;
   string pet_mood = 11;
+  bool sd_mounted = 12;
+  bool sd_logging = 13;
 }
 
 message SetPetRequest {
@@ -214,4 +216,69 @@ service Radio {
   rpc SetDistanceConfig(DistanceConfigRequest) returns (Empty);
   // Returns the current RSSI log-distance proximity estimate.
   rpc GetDistanceEstimate(Empty) returns (DistanceEstimate);
+}
+
+// ---------------------------------------------------------------------------
+// microSD FAT32 storage, standalone RF CSV logger, config & BMP screenshots
+// ---------------------------------------------------------------------------
+
+message StorageInfo {
+  bool mounted = 1;
+  uint32 total_mb = 2;
+  uint32 free_mb = 3;
+  bool logging_enabled = 4;
+  uint32 log_interval_s = 5;
+  string active_log_file = 6;
+  uint32 log_entries = 7;
+  uint32 screenshots_saved = 8;
+  string last_error = 9;
+}
+
+message SetLoggingRequest {
+  bool enabled = 1;
+  // Optional interval in seconds; 0 preserves the current interval (default 15s).
+  uint32 interval_s = 2;
+}
+
+message ScreenshotResponse {
+  bool ok = 1;
+  string path = 2;
+  uint32 size_bytes = 3;
+  string error = 4;
+}
+
+message SdPathRequest {
+  // Relative path under /SD: (e.g. "", "logs", "logs/rf_0001.csv", "config.ini").
+  string path = 1;
+}
+
+message SdFileEntry {
+  string name = 1;
+  bool is_dir = 2;
+  uint32 size_bytes = 3;
+}
+
+message SdFileChunk {
+  uint32 offset = 1;
+  bytes data = 2;
+  bool eof = 3;
+}
+
+message SdActionResponse {
+  bool ok = 1;
+  string message = 2;
+}
+
+service Storage {
+  rpc GetInfo(Empty) returns (StorageInfo);
+  rpc Mount(Empty) returns (StorageInfo);
+  rpc Unmount(Empty) returns (SdActionResponse);
+  rpc SetLogging(SetLoggingRequest) returns (StorageInfo);
+  rpc LogSnapshotNow(Empty) returns (StorageInfo);
+  rpc SaveScreenshot(Empty) returns (ScreenshotResponse);
+  rpc SaveConfig(Empty) returns (SdActionResponse);
+  rpc LoadConfig(Empty) returns (SdActionResponse);
+  rpc ListFiles(SdPathRequest) returns (stream SdFileEntry);
+  rpc ReadFile(SdPathRequest) returns (stream SdFileChunk);
+  rpc DeleteFile(SdPathRequest) returns (SdActionResponse);
 }

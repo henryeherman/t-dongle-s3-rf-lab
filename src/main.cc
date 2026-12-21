@@ -3,8 +3,10 @@
 #define PW_LOG_MODULE_NAME "main"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <string_view>
 
 #include <zephyr/device.h>
@@ -24,6 +26,7 @@
 #include "pw_thread/sleep.h"
 #include "rpc_server.h"
 #include "screen.h"
+#include "sd_storage.h"
 #include "wifi_analyzer.h"
 
 namespace {
@@ -32,6 +35,7 @@ using namespace std::chrono_literals;
 
 constexpr auto kFramePeriod = 50ms;
 constexpr int64_t kButtonDebounceMs = 50;
+constexpr int64_t kLongPressMs = 900;
 constexpr int64_t kAutoScanIntervalS = 12;
 
 const device* const led_strip = DEVICE_DT_GET(DT_ALIAS(led_strip));
@@ -39,9 +43,12 @@ const gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 gpio_callback button_cb;
 tdongle::DongleState* g_state_ptr = nullptr;
 int64_t last_button_ms = -kButtonDebounceMs;
+std::atomic<bool> g_btn_edge_seen{false};
+std::atomic<bool> g_bg_log_busy{false};
 
 k_work g_bg_scan_work;
 k_work g_bg_ble_work;
+k_work g_bg_log_work;
 
 void BgScanWorkHandler(k_work*) {
   if (tdongle::RunWifiScan(6000) == 0 && g_state_ptr != nullptr) {
@@ -55,16 +62,21 @@ void BgBleWorkHandler(k_work*) {
   }
 }
 
+void BgLogWorkHandler(k_work*) {
+  if (tdongle::IsSdLogging()) {
+    const auto link = tdongle::QueryLinkQuality(/*measure_gateway_rtt=*/false);
+    tdongle::LogRfSnapshot(k_uptime_get() / 1000, link);
+  }
+  g_bg_log_busy.store(false, std::memory_order_release);
+}
+
 void OnButton(const device*, gpio_callback*, uint32_t) {
   const int64_t now_ms = k_uptime_get();
   if (now_ms - last_button_ms < kButtonDebounceMs) {
     return;
   }
   last_button_ms = now_ms;
-  if (g_state_ptr != nullptr) {
-    g_state_ptr->IncrementBootPresses();
-    g_state_ptr->CycleView();
-  }
+  g_btn_edge_seen.store(true, std::memory_order_release);
 }
 
 void InitButton() {
@@ -831,7 +843,9 @@ void DrawCurrentView(tdongle::Screen& screen,
                      uint32_t pet_anim_tick,
                      uint32_t unique_aps_met,
                      int ap_scroll_px,
-                     int ble_scroll_px) {
+                     int ble_scroll_px,
+                     const char* toast_text,
+                     uint16_t toast_bg) {
   const tdongle::ChannelReportData ch_rep = tdongle::GetChannelReport();
   screen.Lock();
   switch (snap.active_view) {
@@ -867,6 +881,19 @@ void DrawCurrentView(tdongle::Screen& screen,
       DrawOverview(screen, uptime_s, snap, link, ch_rep);
       break;
   }
+  // Tiny pulsing red REC dot in top-right corner while SD CSV logging is active.
+  if (tdongle::IsSdLogging() && ((uptime_s & 1) == 0)) {
+    screen.FillRect(tdongle::Screen::kWidth - 5, 2, 4, 4, tdongle::color::kRed);
+  }
+  // Optional transient toast banner (e.g. "SHOT SAVED" on long-press BOOT).
+  if (toast_text != nullptr && toast_text[0] != '\0') {
+    const int tw = screen.TextWidth(toast_text, tdongle::Font::kSmall);
+    const int x = std::max(0, (tdongle::Screen::kWidth - tw) / 2);
+    screen.FillRect(0, tdongle::Screen::kHeight - 18, tdongle::Screen::kWidth,
+                    18, toast_bg);
+    screen.DrawText(x, tdongle::Screen::kHeight - 17, toast_text,
+                    tdongle::Font::kSmall, tdongle::color::kBlack, toast_bg);
+  }
   const pw::Status status = screen.Flush();
   screen.Unlock();
   if (!status.ok()) {
@@ -883,9 +910,11 @@ int main() {
   g_state_ptr = &state;
   k_work_init(&g_bg_scan_work, BgScanWorkHandler);
   k_work_init(&g_bg_ble_work, BgBleWorkHandler);
+  k_work_init(&g_bg_log_work, BgLogWorkHandler);
 
   tdongle::InitWifiAnalyzer();
   tdongle::InitBleScanner();
+  tdongle::InitSdStorage(state);
   tdongle::StartRpcServer(state, screen);
 
   PW_LOG_INFO("T-Dongle S3 booting");
@@ -907,10 +936,18 @@ int main() {
   int64_t last_uptime_s = -1;
   int64_t last_auto_scan_s = -kAutoScanIntervalS;
   int64_t last_auto_ble_s = -kAutoScanIntervalS;
+  int64_t last_sd_log_s = -60;
   uint32_t last_excited_ms = 0;
   uint32_t last_presses = 0;
   uint32_t last_unique_aps = 0;
   uint32_t last_version = state.Version() - 1;
+  bool btn_held = false;
+  bool btn_long_fired = false;
+  int64_t btn_hold_start_ms = 0;
+  char toast_text[24] = {};
+  uint16_t toast_bg = tdongle::color::kGreen;
+  int64_t toast_until_ms = 0;
+  bool toast_was_active = false;
   pw::StringBuffer<NET_IPV4_ADDR_LEN> last_ip;
   tdongle::LinkQualityData cached_link{};
   tdongle::PetMood current_mood = tdongle::PetMood::kCurious;
@@ -922,7 +959,47 @@ int main() {
     const auto elapsed = pw::chrono::SystemClock::now() - start;
     const int64_t uptime_s =
         std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
-    const uint32_t now_ms = k_uptime_get_32();
+    const int64_t now64_ms = k_uptime_get();
+    const uint32_t now_ms = static_cast<uint32_t>(now64_ms);
+
+    // Handle BOOT button: short press cycles views, long press (>=900ms)
+    // snaps a 24-bit BMP screenshot to /SD:/shots/.
+    bool toast_triggered = false;
+    if (gpio_is_ready_dt(&button)) {
+      const bool pressed_now = (gpio_pin_get_dt(&button) > 0);
+      if (pressed_now) {
+        g_btn_edge_seen.store(false, std::memory_order_relaxed);
+        if (!btn_held) {
+          btn_held = true;
+          btn_long_fired = false;
+          btn_hold_start_ms = now64_ms;
+        } else if (!btn_long_fired && (now64_ms - btn_hold_start_ms) >= kLongPressMs) {
+          btn_long_fired = true;
+          state.IncrementBootPresses();
+          const auto shot = tdongle::SaveLcdScreenshot(screen);
+          if (shot.ok) {
+            std::snprintf(toast_text, sizeof(toast_text), "SHOT SAVED!");
+            toast_bg = tdongle::color::kGreen;
+          } else {
+            std::snprintf(toast_text, sizeof(toast_text), "NO SD CARD");
+            toast_bg = tdongle::color::kRed;
+          }
+          toast_until_ms = now64_ms + 1500;
+          toast_triggered = true;
+        }
+      } else {
+        if (btn_held) {
+          if (!btn_long_fired) {
+            state.IncrementBootPresses();
+            state.CycleView();
+          }
+          btn_held = false;
+        } else if (g_btn_edge_seen.exchange(false, std::memory_order_acq_rel)) {
+          state.IncrementBootPresses();
+          state.CycleView();
+        }
+      }
+    }
 
     const uint32_t presses = state.BootPresses();
     const bool presses_changed = presses != last_presses;
@@ -1001,6 +1078,17 @@ int main() {
         last_auto_ble_s = uptime_s;
         k_work_submit(&g_bg_ble_work);
       }
+
+      // Trigger periodic microSD CSV RF snapshot logging when enabled.
+      if (tdongle::IsSdLogging() && !g_bg_log_busy.load(std::memory_order_acquire)) {
+        const int64_t log_int =
+            static_cast<int64_t>(tdongle::GetSdLogIntervalSeconds());
+        if ((uptime_s - last_sd_log_s) >= log_int) {
+          last_sd_log_s = uptime_s;
+          g_bg_log_busy.store(true, std::memory_order_release);
+          k_work_submit(&g_bg_log_work);
+        }
+      }
     }
 
     const uint32_t unique_aps = tdongle::GetUniqueBssidsSeen();
@@ -1059,9 +1147,13 @@ int main() {
     // Animate the pet sprite & distance radar smoothly at ~4 FPS (every 250ms).
     const bool pet_anim_frame = is_animated_view && ((loop_tick % 5u) == 0u);
 
+    const bool toast_active = (now64_ms < toast_until_ms) && (toast_text[0] != '\0');
+    const bool toast_expired = toast_was_active && !toast_active;
+    toast_was_active = toast_active;
+
     if (screen_ok && (second_tick || presses_changed || ip_changed ||
                       state_changed || mood_changed || pet_anim_frame ||
-                      scroll_frame)) {
+                      scroll_frame || toast_triggered || toast_expired)) {
       const tdongle::DeviceSnapshot snap = state.Snapshot();
       DrawCurrentView(screen,
                       uptime_s,
@@ -1071,7 +1163,9 @@ int main() {
                       loop_tick / 5u,
                       unique_aps,
                       ap_scroller.scroll_px,
-                      ble_scroller.scroll_px);
+                      ble_scroller.scroll_px,
+                      toast_active ? toast_text : nullptr,
+                      toast_bg);
       last_uptime_s = uptime_s;
       last_version = version;
     }

@@ -246,6 +246,49 @@ def _read_until(ser: serial.Serial, needle: bytes, timeout_s: float = 3.0) -> by
     return bytes(buf)
 
 
+def test_storage_sd_end_to_end(dongle: DongleClient) -> None:
+    info = dongle.sd_info()
+    if not info.mounted:
+        pytest.skip(f"No microSD card inserted ({info.last_error or 'unmounted'})")
+
+    assert info.total_mb > 0
+    assert info.free_mb <= info.total_mb
+
+    # 1. Save and reload config.ini, then read it back over RPC.
+    save_res = dongle.sd_save_config()
+    assert save_res.ok, save_res.message
+    st_cfg, cfg_bytes = dongle.sd_read("config.ini")
+    assert st_cfg is Status.OK
+    assert b"pet=" in cfg_bytes and b"view=" in cfg_bytes
+    load_res = dongle.sd_load_config()
+    assert load_res.ok, load_res.message
+
+    # 2. Log one RF snapshot to CSV and verify header + rows over RPC.
+    log_info = dongle.sd_log_now()
+    assert log_info.active_log_file.startswith("logs/rf_")
+    assert log_info.log_entries >= 1
+    st_log, csv_bytes = dongle.sd_read(log_info.active_log_file)
+    assert st_log is Status.OK
+    assert csv_bytes.startswith(b"uptime_s,type,label,addr,channel,rssi_dbm,extra\n")
+
+    # 3. Snap a 24-bit BMP screenshot and verify its BMP header & size (38,454 B).
+    shot = dongle.sd_screenshot()
+    assert shot.ok, shot.error
+    assert shot.size_bytes == 38454
+    st_bmp, bmp_bytes = dongle.sd_read(shot.path)
+    assert st_bmp is Status.OK
+    assert len(bmp_bytes) == 38454
+    assert bmp_bytes[:2] == b"BM"
+
+    # 4. List root and clean up our test screenshot so we don't clutter the card.
+    st_ls, entries = dongle.sd_list("")
+    assert st_ls is Status.OK
+    names = {e.name for e in entries}
+    assert "config.ini" in names and "logs" in names and "shots" in names
+    del_res = dongle.sd_delete(shot.path)
+    assert del_res.ok, del_res.message
+
+
 def test_switch_to_zephyr_shell_via_rpc_and_back_via_command(
     request: pytest.FixtureRequest, dongle: DongleClient
 ) -> None:

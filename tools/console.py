@@ -342,6 +342,78 @@ def run_cli_oneshot(client: DongleClient, args: argparse.Namespace) -> int:
         st = client.reboot_to_bootloader()
         print(f"RebootToBootloader -> {st}")
         return 0 if st.ok() else 1
+    if args.sd:
+        info = client.sd_info()
+        state_str = "MOUNTED" if info.mounted else "NOT MOUNTED"
+        print(
+            f"microSD:     {state_str} ({info.free_mb} MB free / {info.total_mb} MB total)\n"
+            f"RF Logging:  {'ON' if info.logging_enabled else 'OFF'} (interval={info.log_interval_s}s, entries={info.log_entries})\n"
+            f"Active Log:  {info.active_log_file or '-'}\n"
+            f"Screenshots: {info.screenshots_saved}"
+        )
+        if info.last_error:
+            print(f"Last Error:  {info.last_error}")
+        return 0
+    if args.sd_mount:
+        info = client.sd_mount()
+        print(f"Mount -> mounted={info.mounted} ({info.free_mb}/{info.total_mb} MB) {info.last_error}")
+        return 0 if info.mounted else 1
+    if args.sd_unmount:
+        res = client.sd_unmount()
+        print(f"Unmount -> ok={res.ok} ({res.message})")
+        return 0 if res.ok else 1
+    if args.sd_log is not None:
+        info = client.sd_set_logging(args.sd_log == "on", args.sd_log_interval or 0)
+        print(
+            f"RF Logging -> {'ON' if info.logging_enabled else 'OFF'} "
+            f"(file={info.active_log_file or '-'}, interval={info.log_interval_s}s)"
+        )
+        return 0
+    if args.sd_log_now:
+        info = client.sd_log_now()
+        print(f"Snapshot logged -> {info.active_log_file} ({info.log_entries} rows total)")
+        return 0 if info.mounted else 1
+    if args.sd_shot:
+        res = client.sd_screenshot()
+        if res.ok:
+            print(f"Saved BMP screenshot -> /SD:/{res.path} ({res.size_bytes} B)")
+            return 0
+        print(f"Screenshot failed: {res.error}", file=sys.stderr)
+        return 1
+    if args.sd_save_cfg:
+        res = client.sd_save_config()
+        print(res.message)
+        return 0 if res.ok else 1
+    if args.sd_load_cfg:
+        res = client.sd_load_config()
+        print(res.message)
+        return 0 if res.ok else 1
+    if args.sd_ls is not None:
+        st, entries = client.sd_list(args.sd_ls)
+        if not st.ok():
+            print(f"ListFiles({args.sd_ls!r}) failed: {st}", file=sys.stderr)
+            return 1
+        print(f"/SD:/{args.sd_ls}")
+        for e in entries:
+            kind = "<DIR>" if e.is_dir else f"{e.size_bytes:>8d} B"
+            print(f"  {kind:>10s}  {e.name}")
+        return 0
+    if args.sd_get is not None:
+        st, data = client.sd_read(args.sd_get)
+        if not st.ok():
+            print(f"ReadFile({args.sd_get!r}) failed: {st}", file=sys.stderr)
+            return 1
+        if args.out:
+            with open(args.out, "wb") as f:
+                f.write(data)
+            print(f"Downloaded /SD:/{args.sd_get} -> {args.out} ({len(data)} B)")
+        else:
+            sys.stdout.buffer.write(data)
+        return 0
+    if args.sd_rm is not None:
+        res = client.sd_delete(args.sd_rm)
+        print(res.message)
+        return 0 if res.ok else 1
     return 0
 
 
@@ -413,6 +485,25 @@ def main() -> int:
     parser.add_argument(
         "--bootrom", action="store_true", help="Trigger RebootToBootloader RPC and exit"
     )
+    parser.add_argument("--sd", action="store_true", help="Print microSD status & logging info")
+    parser.add_argument("--sd-mount", action="store_true", help="Mount microSD card at /SD:")
+    parser.add_argument("--sd-unmount", action="store_true", help="Safely unmount /SD:")
+    parser.add_argument(
+        "--sd-log", choices=["on", "off"], default=None, help="Enable/disable periodic RF CSV logging"
+    )
+    parser.add_argument(
+        "--sd-log-interval", type=int, default=None, help="RF CSV log interval in seconds (2..3600)"
+    )
+    parser.add_argument("--sd-log-now", action="store_true", help="Log one RF snapshot to CSV now")
+    parser.add_argument("--sd-shot", action="store_true", help="Save live LCD 24-bit BMP screenshot to SD")
+    parser.add_argument("--sd-save-cfg", action="store_true", help="Save settings to /SD:/config.ini")
+    parser.add_argument("--sd-load-cfg", action="store_true", help="Reload settings from /SD:/config.ini")
+    parser.add_argument(
+        "--sd-ls", nargs="?", const="", default=None, help="List files in /SD:/[path]"
+    )
+    parser.add_argument("--sd-get", default=None, help="Download a file from /SD:/<path>")
+    parser.add_argument("-o", "--out", default=None, help="Output file path for --sd-get")
+    parser.add_argument("--sd-rm", default=None, help="Delete a file at /SD:/<path>")
     args = parser.parse_args()
 
     if args.shell:
@@ -432,6 +523,17 @@ def main() -> int:
             args.lan,
             args.cmd is not None,
             args.bootrom,
+            args.sd,
+            args.sd_mount,
+            args.sd_unmount,
+            args.sd_log is not None,
+            args.sd_log_now,
+            args.sd_shot,
+            args.sd_save_cfg,
+            args.sd_load_cfg,
+            args.sd_ls is not None,
+            args.sd_get is not None,
+            args.sd_rm is not None,
         ]
     )
 
@@ -499,6 +601,12 @@ def main() -> int:
             "distance": client.distance_estimate,
             "set_distance": client.set_distance_config,
             "lan_scan": lan_scan,
+            "sd": client.sd_info,
+            "sd_log": client.sd_set_logging,
+            "sd_shot": client.sd_screenshot,
+            "sd_ls": client.sd_list,
+            "sd_read": client.sd_read,
+            "sd_save_cfg": client.sd_save_config,
             "shell_mode": lambda: client.set_console_mode(zephyr_shell=True),
             "bootrom": client.reboot_to_bootloader,
         }

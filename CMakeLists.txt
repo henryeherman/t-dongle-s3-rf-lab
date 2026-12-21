@@ -34,6 +34,7 @@ target_sources(app PRIVATE
   src/pet_view.cc
   src/rpc_server.cc
   src/screen.cc
+  src/sd_storage.cc
   src/shell_mux.c
   src/wifi_analyzer.cc
 )

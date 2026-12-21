@@ -35,3 +35,12 @@ tdongle.DistanceEstimate.target_addr max_size:18
 tdongle.DistanceEstimate.env max_size:12
 tdongle.DistanceEstimate.zone max_size:12
 tdongle.DistanceEstimate.trend max_size:12
+
+tdongle.StorageInfo.active_log_file max_size:48
+tdongle.StorageInfo.last_error max_size:64
+tdongle.ScreenshotResponse.path max_size:48
+tdongle.ScreenshotResponse.error max_size:64
+tdongle.SdPathRequest.path max_size:64
+tdongle.SdFileEntry.name max_size:64
+tdongle.SdFileChunk.data max_size:256
+tdongle.SdActionResponse.message max_size:64

@@ -34,6 +34,7 @@
 #include "distance_estimator.h"
 #include "pw_span/span.h"
 #include "pw_stream/stream.h"
+#include "sd_storage.h"
 #include "shell_mux.h"
 #include "tdongle/dongle.rpc.pb.h"
 #include "wifi_analyzer.h"
@@ -214,6 +215,8 @@ class DongleService final
     response.pet_species = static_cast<tdongle_PetSpecies>(snap.pet_species);
     std::strncpy(response.pet_mood, snap.pet_mood, sizeof(response.pet_mood) - 1);
     response.pet_mood[sizeof(response.pet_mood) - 1] = '\0';
+    response.sd_mounted = tdongle::IsSdMounted();
+    response.sd_logging = tdongle::IsSdLogging();
     return pw::OkStatus();
   }
 
@@ -545,6 +548,155 @@ class RadioService final
   tdongle::DongleState& state_;
 };
 
+void FillStorageInfo(const tdongle::StorageStatus& s,
+                     tdongle_StorageInfo& out) {
+  out = tdongle_StorageInfo_init_zero;
+  out.mounted = s.mounted;
+  out.total_mb = s.total_mb;
+  out.free_mb = s.free_mb;
+  out.logging_enabled = s.logging_enabled;
+  out.log_interval_s = s.log_interval_s;
+  std::strncpy(out.active_log_file, s.active_log_file,
+               sizeof(out.active_log_file) - 1);
+  out.log_entries = s.log_entries;
+  out.screenshots_saved = s.screenshots_saved;
+  std::strncpy(out.last_error, s.last_error, sizeof(out.last_error) - 1);
+}
+
+class StorageService final
+    : public tdongle::pw_rpc::nanopb::Storage::Service<StorageService> {
+ public:
+  StorageService(tdongle::DongleState& state, const tdongle::Screen& screen)
+      : state_(state), screen_(screen) {}
+
+  pw::Status GetInfo(const tdongle_Empty&, tdongle_StorageInfo& response) {
+    FillStorageInfo(tdongle::GetStorageStatus(), response);
+    return pw::OkStatus();
+  }
+
+  pw::Status Mount(const tdongle_Empty&, tdongle_StorageInfo& response) {
+    FillStorageInfo(tdongle::MountSdStorage(), response);
+    state_.NotifyUpdated();
+    return pw::OkStatus();
+  }
+
+  pw::Status Unmount(const tdongle_Empty&, tdongle_SdActionResponse& response) {
+    const auto r = tdongle::UnmountSdStorage();
+    response = tdongle_SdActionResponse_init_zero;
+    response.ok = r.ok;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    state_.NotifyUpdated();
+    return pw::OkStatus();
+  }
+
+  pw::Status SetLogging(const tdongle_SetLoggingRequest& request,
+                        tdongle_StorageInfo& response) {
+    FillStorageInfo(
+        tdongle::SetSdLogging(request.enabled, request.interval_s), response);
+    state_.NotifyUpdated();
+    return pw::OkStatus();
+  }
+
+  pw::Status LogSnapshotNow(const tdongle_Empty&,
+                            tdongle_StorageInfo& response) {
+    const auto link = tdongle::QueryLinkQuality(/*measure_gateway_rtt=*/false);
+    const int64_t uptime_s = k_uptime_get() / 1000;
+    FillStorageInfo(tdongle::LogRfSnapshot(uptime_s, link), response);
+    state_.NotifyUpdated();
+    return pw::OkStatus();
+  }
+
+  pw::Status SaveScreenshot(const tdongle_Empty&,
+                            tdongle_ScreenshotResponse& response) {
+    const auto r = tdongle::SaveLcdScreenshot(screen_);
+    response = tdongle_ScreenshotResponse_init_zero;
+    response.ok = r.ok;
+    std::strncpy(response.path, r.path, sizeof(response.path) - 1);
+    response.size_bytes = r.size_bytes;
+    std::strncpy(response.error, r.error, sizeof(response.error) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status SaveConfig(const tdongle_Empty&,
+                        tdongle_SdActionResponse& response) {
+    const auto r = tdongle::SaveSdConfig(state_);
+    response = tdongle_SdActionResponse_init_zero;
+    response.ok = r.ok;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status LoadConfig(const tdongle_Empty&,
+                        tdongle_SdActionResponse& response) {
+    const auto r = tdongle::LoadSdConfig(state_);
+    response = tdongle_SdActionResponse_init_zero;
+    response.ok = r.ok;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    state_.NotifyUpdated();
+    return pw::OkStatus();
+  }
+
+  void ListFiles(const tdongle_SdPathRequest& request,
+                 ServerWriter<tdongle_SdFileEntry>& writer) {
+    const int rc = tdongle::ListSdDirectory(
+        request.path, [&](const tdongle::SdFileItem& item) {
+          tdongle_SdFileEntry msg = tdongle_SdFileEntry_init_zero;
+          std::strncpy(msg.name, item.name, sizeof(msg.name) - 1);
+          msg.is_dir = item.is_dir;
+          msg.size_bytes = item.size_bytes;
+          return writer.Write(msg).ok();
+        });
+    if (rc == -ENODEV) {
+      writer.Finish(pw::Status::FailedPrecondition()).IgnoreError();
+    } else if (rc == -EINVAL) {
+      writer.Finish(pw::Status::InvalidArgument()).IgnoreError();
+    } else if (rc != 0) {
+      writer.Finish(pw::Status::NotFound()).IgnoreError();
+    } else {
+      writer.Finish(pw::OkStatus()).IgnoreError();
+    }
+  }
+
+  void ReadFile(const tdongle_SdPathRequest& request,
+                ServerWriter<tdongle_SdFileChunk>& writer) {
+    const int rc = tdongle::ReadSdFile(
+        request.path,
+        [&](uint32_t offset, const uint8_t* data, size_t len, bool eof) {
+          tdongle_SdFileChunk msg = tdongle_SdFileChunk_init_zero;
+          msg.offset = offset;
+          msg.data.size = static_cast<pb_size_t>(
+              std::min<size_t>(len, sizeof(msg.data.bytes)));
+          if (msg.data.size > 0) {
+            std::memcpy(msg.data.bytes, data, msg.data.size);
+          }
+          msg.eof = eof;
+          return writer.Write(msg).ok();
+        });
+    if (rc == -ENODEV) {
+      writer.Finish(pw::Status::FailedPrecondition()).IgnoreError();
+    } else if (rc == -EINVAL) {
+      writer.Finish(pw::Status::InvalidArgument()).IgnoreError();
+    } else if (rc != 0) {
+      writer.Finish(pw::Status::NotFound()).IgnoreError();
+    } else {
+      writer.Finish(pw::OkStatus()).IgnoreError();
+    }
+  }
+
+  pw::Status DeleteFile(const tdongle_SdPathRequest& request,
+                        tdongle_SdActionResponse& response) {
+    const auto r = tdongle::DeleteSdFile(request.path);
+    response = tdongle_SdActionResponse_init_zero;
+    response.ok = r.ok;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+ private:
+  tdongle::DongleState& state_;
+  const tdongle::Screen& screen_;
+};
+
 // ---------------------------------------------------------------------------
 // UART RX IRQ + Ring Buffer + RPC Worker Thread
 // ---------------------------------------------------------------------------
@@ -670,8 +822,10 @@ namespace tdongle {
 void StartRpcServer(DongleState& state, const Screen& screen) {
   static DongleService dongle_service(state, screen);
   static RadioService radio_service(state);
+  static StorageService storage_service(state, screen);
   g_rpc_server.RegisterService(dongle_service);
   g_rpc_server.RegisterService(radio_service);
+  g_rpc_server.RegisterService(storage_service);
   k_work_init_delayable(&g_bootrom_work, BootromWorkHandler);
   k_work_init_delayable(&g_enter_shell_work, EnterShellWorkHandler);
 

@@ -159,6 +159,10 @@ class DongleClient:
     def radio(self):
         return self._hdlc.rpcs().tdongle.Radio
 
+    @property
+    def storage(self):
+        return self._hdlc.rpcs().tdongle.Storage
+
     def get_logs(self) -> list[str]:
         with self._logs_lock:
             return list(self.recent_logs)
@@ -341,6 +345,78 @@ class DongleClient:
     def reboot_to_bootloader(self, timeout_s: float = 3.0) -> Status:
         res = self.dongle.RebootToBootloader(pw_rpc_timeout_s=timeout_s)
         return res.status
+
+    # Convenience wrappers around tdongle.Storage (microSD FAT32) RPCs.
+    def sd_info(self, timeout_s: float = 5.0):
+        res = self.storage.GetInfo(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.GetInfo failed: {res.status}")
+        return res.response
+
+    def sd_mount(self, timeout_s: float = 6.0):
+        res = self.storage.Mount(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.Mount failed: {res.status}")
+        return res.response
+
+    def sd_unmount(self, timeout_s: float = 5.0):
+        res = self.storage.Unmount(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.Unmount failed: {res.status}")
+        return res.response
+
+    def sd_set_logging(
+        self, enabled: bool, interval_s: int = 0, timeout_s: float = 5.0
+    ):
+        res = self.storage.SetLogging(
+            enabled=enabled, interval_s=int(interval_s), pw_rpc_timeout_s=timeout_s
+        )
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.SetLogging failed: {res.status}")
+        return res.response
+
+    def sd_log_now(self, timeout_s: float = 5.0):
+        res = self.storage.LogSnapshotNow(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.LogSnapshotNow failed: {res.status}")
+        return res.response
+
+    def sd_screenshot(self, timeout_s: float = 8.0):
+        res = self.storage.SaveScreenshot(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.SaveScreenshot failed: {res.status}")
+        return res.response
+
+    def sd_save_config(self, timeout_s: float = 5.0):
+        res = self.storage.SaveConfig(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.SaveConfig failed: {res.status}")
+        return res.response
+
+    def sd_load_config(self, timeout_s: float = 5.0):
+        res = self.storage.LoadConfig(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.LoadConfig failed: {res.status}")
+        return res.response
+
+    def sd_list(self, path: str = "", timeout_s: float = 5.0) -> tuple[Status, list]:
+        res = self.storage.ListFiles(path=path, pw_rpc_timeout_s=timeout_s)
+        return res.status, list(res.responses)
+
+    def sd_read(self, path: str, timeout_s: float = 15.0) -> tuple[Status, bytes]:
+        res = self.storage.ReadFile(path=path, pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            return res.status, b""
+        buf = bytearray()
+        for chunk in res.responses:
+            buf.extend(chunk.data)
+        return res.status, bytes(buf)
+
+    def sd_delete(self, path: str, timeout_s: float = 5.0):
+        res = self.storage.DeleteFile(path=path, pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.DeleteFile failed: {res.status}")
+        return res.response
 
     def close(self) -> None:
         if getattr(self, "_closed", False):
