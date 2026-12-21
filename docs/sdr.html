@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Hands-on guide to T-Dongle S3 Hardware SDR Mode: 2.4 GHz spectrum analyzer, I/Q power, RMS bucket averaging, RX gain, coprime sweeps, and MCUboot mode switching." />
+  <title>T-Dongle S3 — Hardware SDR Spectrum Mode Guide</title>
+  <style>
+    :root {
+      --bg: #0b111b;
+      --panel: #131c2b;
+      --panel-2: #192438;
+      --border: #283650;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #4ade80;
+      --yellow: #facc15;
+      --orange: #fb923c;
+      --red: #f87171;
+      --purple: #c084fc;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    code {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.9em;
+      color: #7dd3fc;
+    }
+    pre {
+      background: #0a0f18;
+      border: 1px solid var(--border);
+      padding: 12px 14px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 0.88rem;
+      color: #cbd5e1;
+    }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(11, 17, 27, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .brand {
+      font-weight: 800;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--purple);
+      box-shadow: 0 0 10px var(--purple);
+      display: inline-block;
+    }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .container { max-width: 1120px; margin: 0 auto; padding: 24px 20px 80px; }
+    .hero {
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: linear-gradient(135deg, #131c2b 0%, #1a1732 60%, #102033 100%);
+      padding: 26px 28px;
+      margin-bottom: 24px;
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 1.9rem; }
+    .hero p { margin: 0 0 14px; color: var(--muted); max-width: 780px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 12px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 700;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.7);
+    }
+    .pill.purple { color: var(--purple); border-color: rgba(192,132,252,0.45); }
+    .pill.cyan { color: var(--cyan); border-color: rgba(56,189,248,0.45); }
+    .pill.green { color: var(--green); border-color: rgba(74,222,128,0.45); }
+    .pill.yellow { color: var(--yellow); border-color: rgba(250,204,21,0.45); }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 22px;
+    }
+    section h2 {
+      margin: 0 0 10px;
+      font-size: 1.35rem;
+      color: #f8fafc;
+    }
+    section h3 {
+      margin: 14px 0 6px;
+      font-size: 1.05rem;
+      color: #7dd3fc;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .callout {
+      border-left: 4px solid var(--cyan);
+      background: rgba(56, 189, 248, 0.08);
+      padding: 12px 16px;
+      border-radius: 0 10px 10px 0;
+      margin: 12px 0;
+    }
+    .callout.purple { border-left-color: var(--purple); background: rgba(192, 132, 252, 0.09); }
+    .callout.yellow { border-left-color: var(--yellow); background: rgba(250, 204, 21, 0.08); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    button.ui-btn {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.ui-btn:hover { border-color: var(--cyan); }
+    button.ui-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--cyan);
+      color: #7dd3fc;
+    }
+    button.ui-btn.purple.active {
+      background: rgba(192, 132, 252, 0.22);
+      border-color: var(--purple);
+      color: #e9d5ff;
+    }
+    input[type="range"] { accent-color: var(--purple); width: 130px; }
+    canvas {
+      width: 100%;
+      background: #080d16;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th { background: var(--panel-2); color: #cbd5e1; }
+    .lab-box {
+      border: 1px solid rgba(74, 222, 128, 0.35);
+      background: rgba(74, 222, 128, 0.06);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-top: 12px;
+    }
+    .lab-box strong { color: var(--green); }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand"><span class="dot"></span> T-Dongle S3 — Hardware SDR Mode</div>
+    <div class="nav-links">
+      <a href="index.html">← Back to Main RF Lab</a>
+      <a href="#sim">Live Simulator</a>
+      <a href="#how-it-works">How It Works</a>
+      <a href="#reading-the-display">Reading the Display</a>
+      <a href="#switching">Mode Switching</a>
+      <a href="#labs">Hands-On Labs</a>
+    </div>
+  </nav>
+
+  <div class="container">
+    <div class="hero">
+      <h1>📡 2.4 GHz Hardware SDR Spectrum Mode</h1>
+      <p>
+        RF Lab decodes Wi-Fi and Bluetooth <strong>packets</strong>. Hardware SDR Mode goes one layer deeper: it tunes the ESP32-S3 radio front-end directly across <strong>2402–2481 MHz</strong> (80 × 1 MHz bins) and measures the raw electromagnetic energy (<code>I² + Q²</code>) in the air — even from devices that don't speak Wi-Fi!
+      </p>
+      <div class="pills">
+        <span class="pill purple">Receive-Only (Zero TX)</span>
+        <span class="pill cyan">2402–2481 MHz • 1 MHz/bin</span>
+        <span class="pill green">Linear-Power RMS Averaging</span>
+        <span class="pill yellow">Coprime Anti-Aliasing Sweep</span>
+      </div>
+    </div>
+
+    <!-- Interactive Simulator -->
+    <section id="sim">
+      <h2>1. Interactive 2.4 GHz SDR Playground</h2>
+      <p style="color: var(--muted); margin-top: 0;">
+        Try toggling Wi-Fi Ch 6 traffic, BLE Ch 39 beacons, RX Gain (watch for ADC clipping!), RMS Averaging window, and <strong>Linear vs. Coprime Sweep</strong> to see why our coprime-stride sweep removes diagonal beacon beat-aliasing!
+      </p>
+      <div class="controls">
+        <button id="btnWifi6" class="ui-btn active">Wi-Fi Ch 6 Burst</button>
+        <button id="btnWifi1" class="ui-btn active">Wi-Fi Ch 1 Light</button>
+        <button id="btnBle39" class="ui-btn active">BLE Ch 39 Beacon</button>
+        <label style="font-size:0.85rem;color:var(--muted);">
+          RX Gain: <strong id="gainLbl" style="color:#f8fafc;">56 dB</strong>
+          <input id="gainSlider" type="range" min="36" max="76" step="4" value="56" />
+        </label>
+        <label style="font-size:0.85rem;color:var(--muted);">
+          RMS Window:
+          <button class="ui-btn win-btn" data-win="1">1</button>
+          <button class="ui-btn win-btn" data-win="8">8</button>
+          <button class="ui-btn win-btn active" data-win="25">25</button>
+          <button class="ui-btn win-btn" data-win="60">60</button>
+        </label>
+        <button id="btnSweepMode" class="ui-btn purple active" title="Compare linear sweep (shows diagonal beacon beat artifact) vs coprime sweep">
+          Sweep: Coprime (Clean)
+        </button>
+      </div>
+      <canvas id="specCanvas" width="1060" height="240"></canvas>
+      <div style="height:8px;"></div>
+      <canvas id="wfCanvas" width="1060" height="220"></canvas>
+      <p id="simStatus" style="font-size:0.85rem;color:var(--muted);margin:8px 0 0;"></p>
+    </section>
+
+    <!-- How It Works -->
+    <section id="how-it-works">
+      <h2>2. Packet Decoder vs. Raw Hardware SDR</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>RF Lab Mode (Packet Decoder)</h3>
+          <p style="color:var(--muted);">
+            Runs the full Wi-Fi and Bluetooth 5 LE protocol stacks. It can tell you SSIDs, MAC addresses, security types, and device names — because it demodulates valid Wi-Fi/BLE frames.
+          </p>
+          <p style="color:var(--muted);margin-bottom:0;">
+            <strong>Blind spot:</strong> If a microwave oven, wireless mouse, analog video link, or jammed channel fills 2.4 GHz with non-Wi-Fi energy, a packet scanner sees <em>nothing</em>.
+          </p>
+        </div>
+        <div class="card">
+          <h3>SDR Mode (Raw Radio Energy)</h3>
+          <p style="color:var(--muted);">
+            Turns off the Wi-Fi/BLE software stacks completely and puts the ESP32-S3 radio front-end into <strong>receive-only</strong> mode. For each 1 MHz step from <code>2402</code> to <code>2481 MHz</code>, it reads the hardware baseband IQ power estimator (<code>I² + Q²</code>).
+          </p>
+          <p style="color:var(--muted);margin-bottom:0;">
+            <strong>Superpower:</strong> Shows <em>all</em> 2.4 GHz RF energy in the room — Wi-Fi bursts, narrowband BLE beacons, Bluetooth audio hops, and interference!
+          </p>
+        </div>
+      </div>
+
+      <div class="callout purple">
+        <strong>Why 8× Peak-Detect per Bin?</strong> A Wi-Fi beacon lasts ~1 ms every 102.4 ms. A single 12.8 µs snapshot misses ~95% of bursts. SDR Mode takes <strong>8 back-to-back 512-sample IQ power measurements</strong> per bin and keeps the peak, giving an 8× higher chance of catching live packets while still streaming at <strong>~10.5 FPS</strong>.
+      </div>
+    </section>
+
+    <!-- Reading the Display -->
+    <section id="reading-the-display">
+      <h2>3. Reading the Spectrum, Waterfall &amp; Controls</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Linear-Power (RMS) Bucket Averaging</h3>
+          <p style="color:var(--muted);">
+            If you average dBm numbers directly (e.g. <code>-59 dBm</code> bursts mixed with <code>-87 dBm</code> quiet air), the result stays flat near the floor. Studio instead converts each sweep back to <strong>linear milliwatts</strong> (<code>10^(dBm/10)</code>), averages across your chosen window (<code>1</code>, <code>8</code>, <code>25</code>, <code>60</code>, or <code>120</code> sweeps), and converts back to dBm — revealing tall, realistic 20 MHz Wi-Fi energy domes!
+          </p>
+        </div>
+        <div class="card">
+          <h3>RX Gain &amp; ADC Clipping</h3>
+          <p style="color:var(--muted);">
+            Use <strong>RX Gain (− / +)</strong> from <code>20</code> to <code>76 dB</code>. Higher gain lifts weak distant beacons above the noise floor, but if a strong nearby router hits the ADC ceiling, the top of the yellow <strong>Peak Hold</strong> line looks flat (clipped). Step RX Gain down to <code>44–52 dB</code> and click <strong>Reset Peaks</strong> to see the clean unclipped OFDM shape!
+          </p>
+        </div>
+        <div class="card">
+          <h3>Why Coprime-Stride Sweeping Matters</h3>
+          <p style="color:var(--muted);">
+            If an analyzer sweeps linearly <code>2402 → 2481 MHz</code> in 95 ms while a Wi-Fi router beacons every 102.4 ms, each beacon lands ~7 MHz further right on each waterfall row — drawing a fake <strong>diagonal "chirp"</strong>! Visiting bins in a coprime stride (<code>(step × 29 + phase) mod 80</code>) breaks that beat completely. Try toggling <em>Sweep: Linear</em> in the simulator above to see it happen!
+          </p>
+        </div>
+        <div class="card">
+          <h3>20 MHz Front-End Filter</h3>
+          <p style="color:var(--muted);">
+            The ESP32-S3's analog Wi-Fi receiver filter is <strong>20 MHz wide</strong>. As the local oscillator steps 1 MHz at a time, strong Wi-Fi Ch 6 signals naturally form a broad 20 MHz plateau centered at <code>2437 MHz</code>, while narrowband BLE beacons show up as crisp spikes at <code>2402</code>, <code>2426</code>, and <code>2480 MHz</code>.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mode Switching -->
+    <section id="switching">
+      <h2>4. Switching Between RF Lab &amp; SDR Mode</h2>
+      <p style="color:var(--muted);">
+        Because the ESP32-S3 RF baseband hardware reserves a fixed SRAM bank at <code>0x3fcb0000</code>, SDR Mode runs as a lightweight companion firmware image that hot-swaps cleanly with RF Lab using <strong>MCUboot A/B slots</strong> and your microSD card (<code>/SD:/apps/sdr.bin</code> ↔ <code>/SD:/apps/rflab.bin</code>).
+      </p>
+      <table>
+        <thead>
+          <tr><th>Action</th><th>From T-Dongle S3 Studio (PC / Mac)</th><th>Directly on the Dongle</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Enter SDR Mode</strong></td>
+            <td>Click <code>📡 Switch to SDR Spectrum Mode</code> in the sidebar (auto-reconnects in ~20 s).</td>
+            <td>Run <code>console.py --ota-sd apps/sdr.bin</code> or trigger via Studio.</td>
+          </tr>
+          <tr>
+            <td><strong>Cycle Dongle LCD</strong></td>
+            <td>Click <code>LCD: Split / Waterfall / Spectrum</code> in the SDR toolbar.</td>
+            <td><strong>Short-press</strong> the <code>BOOT</code> button on the dongle.</td>
+          </tr>
+          <tr>
+            <td><strong>Return to RF Lab</strong></td>
+            <td>Click <code>↩ Return to RF Lab Mode</code> in the top-right of SDR Mode (~30 s swap).</td>
+            <td><strong>Long-press</strong> <code>BOOT</code> for <strong>≥ 1.5 seconds</strong> (LCD shows swap progress).</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout yellow">
+        <strong>Try the Guided Interactive Lab:</strong> With Studio open, run <code>app/tools/build-gui.sh lab sdr</code> — an interactive tutor will walk you step-by-step through SDR Mode, drawing animated spotlight boxes right over Wi-Fi Ch 6 and BLE Ch 39 on your live screen!
+      </div>
+    </section>
+
+    <!-- Hands-On Labs -->
+    <section id="labs">
+      <h2>5. Three Hands-On SDR Experiments</h2>
+      <div class="lab-box">
+        <strong>Experiment A — Make Your Router Light Up:</strong>
+        Switch to SDR Mode, set <code>Power Avg Window = 25</code>, and start a speed test or HD video on a 2.4 GHz phone/laptop. Watch the exact 20 MHz Wi-Fi channel (Ch 1, 6, or 11) rise 15–20 dB above the floor and glow bright orange/yellow in the waterfall!
+      </div>
+      <div class="lab-box">
+        <strong>Experiment B — Hunt Narrowband BLE at 2480 MHz:</strong>
+        Hold a Bluetooth earbud case, smartwatch, or phone near the dongle and watch the purple <code>BLE39</code> line at <code>2480 MHz</code>. Notice how BLE sits neatly <em>above</em> Wi-Fi Ch 11 so Bluetooth devices don't get drowned out by Wi-Fi!
+      </div>
+      <div class="lab-box">
+        <strong>Experiment C — Find the RX Gain Sweet Spot:</strong>
+        Crank <code>RX Gain</code> up to <code>76 dB</code> and notice how the noise floor rises and strong signals flatten out (ADC saturation). Now step down to <code>48 dB</code> and click <strong>Reset Peaks</strong> — watch the true shape of the channel reappear!
+      </div>
+    </section>
+  </div>
+
+  <script>
+  (() => {
+    const specCanvas = document.getElementById('specCanvas');
+    const wfCanvas = document.getElementById('wfCanvas');
+    const sCtx = specCanvas.getContext('2d');
+    const wCtx = wfCanvas.getContext('2d');
+    const BINS = 80; // 2402..2481 MHz
+    const WF_ROWS = 110;
+
+    let wifi6 = true, wifi1 = true, ble39 = true;
+    let rxGain = 56;
+    let rmsWin = 25;
+    let coprime = true;
+    let tick = 0;
+
+    const wf = [];
+    const peak = new Float32Array(BINS).fill(-92);
+
+    const toggleBtn = (id, get, set) => {
+      const el = document.getElementById(id);
+      el.addEventListener('click', () => {
+        set(!get());
+        el.classList.toggle('active', get());
+      });
+    };
+    toggleBtn('btnWifi6', () => wifi6, v => wifi6 = v);
+    toggleBtn('btnWifi1', () => wifi1, v => wifi1 = v);
+    toggleBtn('btnBle39', () => ble39, v => ble39 = v);
+
+    const gainSlider = document.getElementById('gainSlider');
+    const gainLbl = document.getElementById('gainLbl');
+    gainSlider.addEventListener('input', () => {
+      rxGain = Number(gainSlider.value);
+      gainLbl.textContent = rxGain + ' dB';
+      peak.fill(-92);
+    });
+
+    document.querySelectorAll('.win-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        rmsWin = Number(btn.dataset.win);
+        document.querySelectorAll('.win-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    const btnSweep = document.getElementById('btnSweepMode');
+    btnSweep.addEventListener('click', () => {
+      coprime = !coprime;
+      btnSweep.textContent = coprime ? 'Sweep: Coprime (Clean)' : 'Sweep: Linear (Beat Alias!)';
+      btnSweep.classList.toggle('active', coprime);
+    });
+
+    function inferno(t) {
+      const stops = [
+        [0.00, [8, 10, 26]],
+        [0.28, [74, 18, 118]],
+        [0.55, [196, 52, 74]],
+        [0.80, [248, 148, 24]],
+        [1.00, [252, 250, 168]],
+      ];
+      t = Math.max(0, Math.min(1, t));
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+        if (t <= t1) {
+          const f = (t - t0) / (t1 - t0);
+          return [
+            Math.round(c0[0] + (c1[0] - c0[0]) * f),
+            Math.round(c0[1] + (c1[1] - c0[1]) * f),
+            Math.round(c0[2] + (c1[2] - c0[2]) * f),
+          ];
+        }
+      }
+      return [252, 250, 168];
+    }
+
+    function stepSim() {
+      tick++;
+      const gainOffset = (rxGain - 56) * 0.65;
+      const floor = -88 + gainOffset * 0.45;
+      const clipCeil = -58;
+      const row = new Float32Array(BINS);
+
+      const ch6Active = wifi6 && (Math.random() < 0.48);
+      const ch1Active = wifi1 && (Math.random() < 0.22);
+      const bleActive = ble39 && (Math.random() < 0.28);
+      // Simulated 102.4ms beacon beating against 95ms linear sweep
+      const aliasCenter = (tick * 6) % BINS;
+
+      for (let i = 0; i < BINS; i++) {
+        let v = floor + (Math.random() - 0.5) * 3.0;
+        const f = 2402 + i;
+
+        if (ch6Active && Math.abs(f - 2437) <= 10) {
+          const roll = Math.abs(f - 2437) > 8 ? 6 : 0;
+          v = Math.max(v, -64 + gainOffset - roll + (Math.random() - 0.5) * 4);
+        }
+        if (ch1Active && Math.abs(f - 2412) <= 10) {
+          const roll = Math.abs(f - 2412) > 8 ? 6 : 0;
+          v = Math.max(v, -70 + gainOffset - roll + (Math.random() - 0.5) * 4);
+        }
+        if (bleActive && Math.abs(f - 2480) <= 1) {
+          v = Math.max(v, -66 + gainOffset + (Math.random() - 0.5) * 3);
+        }
+        if (!coprime && wifi6 && Math.abs(i - aliasCenter) <= 2) {
+          v = Math.max(v, -63 + gainOffset);
+        }
+        row[i] = Math.min(clipCeil, Math.max(-96, v));
+      }
+
+      wf.unshift(row);
+      if (wf.length > WF_ROWS) wf.pop();
+
+      // Linear-power (RMS) average over rmsWin sweeps
+      const avg = new Float32Array(BINS);
+      const count = Math.min(wf.length, rmsWin);
+      for (let i = 0; i < BINS; i++) {
+        let sumMw = 0;
+        for (let r = 0; r < count; r++) sumMw += Math.pow(10, wf[r][i] / 10);
+        avg[i] = Math.max(-96, Math.min(-45, 10 * Math.log10(sumMw / Math.max(1, count))));
+        peak[i] = Math.max(row[i], Math.max(avg[i], peak[i] - 0.22));
+      }
+
+      // Draw spectrum
+      const W = specCanvas.width, H = specCanvas.height;
+      const padL = 48, padR = 14, padT = 22, padB = 26;
+      const pw = W - padL - padR, ph = H - padT - padB;
+      sCtx.fillStyle = '#080d16';
+      sCtx.fillRect(0, 0, W, H);
+
+      const fx = f => padL + ((f - 2402) / (BINS - 1)) * pw;
+      const dy = dbm => padT + ph - ((Math.max(-96, Math.min(-45, dbm)) + 96) / 51) * ph;
+
+      // Wi-Fi Ch 1/6/11 bands
+      [['Ch 1', 2412, 'rgba(56,189,248,0.10)'], ['Ch 6', 2437, 'rgba(74,222,128,0.10)'], ['Ch 11', 2462, 'rgba(250,204,21,0.10)']].forEach(([lbl, c, col]) => {
+        sCtx.fillStyle = col;
+        sCtx.fillRect(fx(c - 10), padT, fx(c + 10) - fx(c - 10), ph);
+        sCtx.fillStyle = '#94a3b8';
+        sCtx.font = '11px monospace';
+        sCtx.textAlign = 'center';
+        sCtx.fillText(lbl, fx(c), padT - 6);
+      });
+      // BLE39 marker
+      sCtx.strokeStyle = 'rgba(192,132,252,0.5)';
+      sCtx.beginPath(); sCtx.moveTo(fx(2480), padT); sCtx.lineTo(fx(2480), padT + ph); sCtx.stroke();
+
+      // Grid
+      sCtx.strokeStyle = 'rgba(51,65,85,0.45)';
+      sCtx.fillStyle = '#64748b';
+      sCtx.textAlign = 'right';
+      [-50, -60, -70, -80, -90].forEach(d => {
+        const y = dy(d);
+        sCtx.beginPath(); sCtx.moveTo(padL, y); sCtx.lineTo(padL + pw, y); sCtx.stroke();
+        sCtx.fillText(d, padL - 6, y + 4);
+      });
+
+      // Peak-to-avg ribbon
+      sCtx.fillStyle = 'rgba(250,204,21,0.12)';
+      sCtx.beginPath();
+      for (let i = 0; i < BINS; i++) {
+        const x = fx(2402 + i), y = dy(peak[i]);
+        i === 0 ? sCtx.moveTo(x, y) : sCtx.lineTo(x, y);
+      }
+      for (let i = BINS - 1; i >= 0; i--) sCtx.lineTo(fx(2402 + i), dy(avg[i]));
+      sCtx.closePath(); sCtx.fill();
+
+      // Avg fill + stroke
+      sCtx.fillStyle = 'rgba(56,189,248,0.22)';
+      sCtx.beginPath();
+      sCtx.moveTo(fx(2402), padT + ph);
+      for (let i = 0; i < BINS; i++) sCtx.lineTo(fx(2402 + i), dy(avg[i]));
+      sCtx.lineTo(fx(2481), padT + ph);
+      sCtx.closePath(); sCtx.fill();
+
+      sCtx.strokeStyle = '#38bdf8'; sCtx.lineWidth = 2.2;
+      sCtx.beginPath();
+      for (let i = 0; i < BINS; i++) {
+        const x = fx(2402 + i), y = dy(avg[i]);
+        i === 0 ? sCtx.moveTo(x, y) : sCtx.lineTo(x, y);
+      }
+      sCtx.stroke();
+
+      // Peak stroke
+      sCtx.strokeStyle = '#facc15'; sCtx.lineWidth = 1.6;
+      sCtx.beginPath();
+      for (let i = 0; i < BINS; i++) {
+        const x = fx(2402 + i), y = dy(peak[i]);
+        i === 0 ? sCtx.moveTo(x, y) : sCtx.lineTo(x, y);
+      }
+      sCtx.stroke();
+
+      // Freq ticks
+      sCtx.fillStyle = '#94a3b8'; sCtx.textAlign = 'center';
+      for (let f = 2405; f <= 2480; f += 10) sCtx.fillText(f, fx(f), H - 8);
+
+      // Draw waterfall
+      const WW = wfCanvas.width, WH = wfCanvas.height;
+      wCtx.fillStyle = '#080d16'; wCtx.fillRect(0, 0, WW, WH);
+      const cellW = pw / BINS;
+      const cellH = (WH - 16) / WF_ROWS;
+      for (let r = 0; r < wf.length; r++) {
+        for (let i = 0; i < BINS; i++) {
+          const t = (wf[r][i] - (floor - 2)) / 34;
+          const [cr, cg, cb] = inferno(t);
+          wCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
+          wCtx.fillRect(padL + i * cellW, 8 + r * cellH, cellW + 0.8, cellH + 0.8);
+        }
+      }
+
+      const clipped = rxGain >= 68;
+      document.getElementById('simStatus').textContent =
+        `Simulated Floor: ${floor.toFixed(0)} dBm • RMS Window: ${rmsWin} sweeps • ` +
+        (clipped ? '⚠ High RX Gain is clipping peaks at -58 dBm — try lowering RX Gain!' :
+         !coprime ? '↘ Notice the diagonal beat-aliasing stripe from linear sweeping! Click "Sweep" to switch back to Coprime.' :
+         '✓ Clean coprime sweep — Ch 6 & Ch 1 domes rise cleanly above the noise floor.');
+    }
+
+    setInterval(stepSim, 95);
+  })();
+  </script>
+</body>
+</html>
