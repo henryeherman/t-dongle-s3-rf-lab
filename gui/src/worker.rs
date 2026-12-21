@@ -675,7 +675,7 @@ fn worker_loop(
                         let _ = s.port.write_all(b"c");
                     }
                     if let Ok(mut st) = state.lock() {
-                        st.sdr.peak_bins = [-100; SDR_NUM_BINS];
+                        st.sdr.peak_bins = [-100.0; SDR_NUM_BINS];
                     }
                 }
                 UiCommand::SdrSetPaused(paused) => {
@@ -1095,8 +1095,10 @@ impl SdrSession {
                     st.sdr.start_mhz = start_mhz;
                     st.sdr.bins = bins;
                     for i in 0..SDR_NUM_BINS {
-                        if bins[i] > st.sdr.peak_bins[i] {
-                            st.sdr.peak_bins[i] = bins[i];
+                        let v = bins[i] as f32;
+                        st.sdr.avg_bins[i] = st.sdr.avg_bins[i] * 0.85 + v * 0.15;
+                        if v > st.sdr.peak_bins[i] {
+                            st.sdr.peak_bins[i] = v;
                         }
                     }
                     st.sdr.peak_freq_mhz = start_mhz + peak_idx as u16;

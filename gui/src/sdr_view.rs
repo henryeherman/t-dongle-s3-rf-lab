@@ -97,6 +97,32 @@ fn lerp_stops(stops: &[(f32, [f32; 3])], t: f32) -> [u8; 3] {
     [last[0] as u8, last[1] as u8, last[2] as u8]
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum SdrAvgMode {
+    Off,
+    Fast,
+    #[default]
+    Smooth,
+}
+
+impl SdrAvgMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            SdrAvgMode::Off => "Raw",
+            SdrAvgMode::Fast => "Fast",
+            SdrAvgMode::Smooth => "Smooth",
+        }
+    }
+
+    pub fn alpha(self) -> f32 {
+        match self {
+            SdrAvgMode::Off => 1.0,
+            SdrAvgMode::Fast => 0.35,
+            SdrAvgMode::Smooth => 0.14,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SdrState {
     pub start_mhz: u16,
@@ -106,7 +132,8 @@ pub struct SdrState {
     pub fps: f32,
     pub paused: bool,
     pub bins: [i8; SDR_NUM_BINS],
-    pub peak_bins: [i8; SDR_NUM_BINS],
+    pub avg_bins: [f32; SDR_NUM_BINS],
+    pub peak_bins: [f32; SDR_NUM_BINS],
     pub peak_freq_mhz: u16,
     pub peak_dbm: i8,
     pub floor_dbm: i8,
@@ -124,7 +151,8 @@ impl Default for SdrState {
             fps: 0.0,
             paused: false,
             bins: [-100; SDR_NUM_BINS],
-            peak_bins: [-100; SDR_NUM_BINS],
+            avg_bins: [-90.0; SDR_NUM_BINS],
+            peak_bins: [-100.0; SDR_NUM_BINS],
             peak_freq_mhz: 2437,
             peak_dbm: -100,
             floor_dbm: -94,
@@ -136,24 +164,36 @@ impl Default for SdrState {
 
 pub struct SdrUiState {
     pub palette: SdrPalette,
+    pub avg_mode: SdrAvgMode,
+    pub peak_decay: bool,
     pub show_wifi_bands: bool,
     pub show_ble_markers: bool,
     pub show_peak_hold: bool,
     pub wf_texture: Option<TextureHandle>,
     pub wf_tex_seq: u64,
     pub wf_tex_palette: SdrPalette,
+    pub last_seq_smoothed: u32,
+    pub disp_avg: [f32; SDR_NUM_BINS],
+    pub disp_peak: [f32; SDR_NUM_BINS],
+    pub disp_initialized: bool,
 }
 
 impl Default for SdrUiState {
     fn default() -> Self {
         Self {
             palette: SdrPalette::Inferno,
+            avg_mode: SdrAvgMode::Smooth,
+            peak_decay: true,
             show_wifi_bands: true,
             show_ble_markers: true,
             show_peak_hold: true,
             wf_texture: None,
             wf_tex_seq: 0,
             wf_tex_palette: SdrPalette::Inferno,
+            last_seq_smoothed: 0,
+            disp_avg: [-90.0; SDR_NUM_BINS],
+            disp_peak: [-90.0; SDR_NUM_BINS],
+            disp_initialized: false,
         }
     }
 }
@@ -247,6 +287,7 @@ pub fn draw_sdr_view(
                     send_cmd(UiCommand::SdrSetPaused(!sdr.paused));
                 }
                 if ui.button("Reset Peaks").clicked() {
+                    sdr_ui.disp_peak = sdr_ui.disp_avg;
                     send_cmd(UiCommand::SdrResetPeaks);
                 }
                 if ui
@@ -281,7 +322,7 @@ pub fn draw_sdr_view(
             });
 
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Palette:").small().weak());
                 for pal in [SdrPalette::Inferno, SdrPalette::Turbo, SdrPalette::Viridis] {
                     if ui
@@ -292,13 +333,58 @@ pub fn draw_sdr_view(
                     }
                 }
                 ui.separator();
+                ui.label(RichText::new("Avg:").small().weak());
+                for mode in [SdrAvgMode::Off, SdrAvgMode::Fast, SdrAvgMode::Smooth] {
+                    if ui
+                        .selectable_label(sdr_ui.avg_mode == mode, mode.label())
+                        .clicked()
+                    {
+                        sdr_ui.avg_mode = mode;
+                    }
+                }
+                ui.separator();
+                ui.checkbox(&mut sdr_ui.show_peak_hold, "Peak Hold");
+                if sdr_ui.show_peak_hold {
+                    ui.checkbox(&mut sdr_ui.peak_decay, "Decay")
+                        .on_hover_text("Slowly decay peak hold (~2 dB/s) instead of infinite max-hold");
+                }
+                ui.separator();
                 ui.checkbox(&mut sdr_ui.show_wifi_bands, "Wi-Fi Ch 1/6/11");
                 ui.checkbox(&mut sdr_ui.show_ble_markers, "BLE Adv 37/38/39");
-                ui.checkbox(&mut sdr_ui.show_peak_hold, "Peak Hold");
             });
         });
     regions.register("sdr_controls", ctl_resp.response.rect);
     regions.sdr_start_mhz = sdr.start_mhz;
+
+    // Update UI-side EMA average + decaying peak-hold whenever a new sweep arrives.
+    if sdr.seq > 0 && sdr.seq != sdr_ui.last_seq_smoothed && !sdr.paused {
+        let alpha = sdr_ui.avg_mode.alpha();
+        // ~2 dB/sec decay normalized by frame rate (clamped for safety).
+        let decay_step = if sdr_ui.peak_decay {
+            (2.2 / sdr.fps.max(4.0)).clamp(0.05, 0.6)
+        } else {
+            0.0
+        };
+        if !sdr_ui.disp_initialized {
+            for i in 0..SDR_NUM_BINS {
+                let v = sdr.bins[i] as f32;
+                sdr_ui.disp_avg[i] = v;
+                sdr_ui.disp_peak[i] = v;
+            }
+            sdr_ui.disp_initialized = true;
+        } else {
+            for i in 0..SDR_NUM_BINS {
+                let v = sdr.bins[i] as f32;
+                sdr_ui.disp_avg[i] = sdr_ui.disp_avg[i] * (1.0 - alpha) + v * alpha;
+                if v >= sdr_ui.disp_peak[i] {
+                    sdr_ui.disp_peak[i] = v;
+                } else if decay_step > 0.0 {
+                    sdr_ui.disp_peak[i] = (sdr_ui.disp_peak[i] - decay_step).max(sdr_ui.disp_avg[i]);
+                }
+            }
+        }
+        sdr_ui.last_seq_smoothed = sdr.seq;
+    }
 
     ui.add_space(8.0);
 
@@ -408,39 +494,105 @@ pub fn draw_sdr_view(
         Color32::from_rgb(100, 116, 139),
     );
 
-    // Live filled spectrum bars + crisp top trace
-    let bin_w = (plot.width() / SDR_NUM_BINS as f32).max(1.5);
-    let mut live_pts = Vec::with_capacity(SDR_NUM_BINS);
+    // Smooth 3-tap spatial visual filter for silky curve rendering (preserves peak heights).
+    let mut avg_smooth = [0.0_f32; SDR_NUM_BINS];
+    let mut peak_smooth = [0.0_f32; SDR_NUM_BINS];
+    for i in 0..SDR_NUM_BINS {
+        let prev = i.saturating_sub(1);
+        let next = (i + 1).min(SDR_NUM_BINS - 1);
+        if sdr_ui.avg_mode == SdrAvgMode::Off {
+            avg_smooth[i] = sdr.bins[i] as f32;
+        } else {
+            avg_smooth[i] =
+                0.2 * sdr_ui.disp_avg[prev] + 0.6 * sdr_ui.disp_avg[i] + 0.2 * sdr_ui.disp_avg[next];
+        }
+        peak_smooth[i] =
+            0.15 * sdr_ui.disp_peak[prev] + 0.70 * sdr_ui.disp_peak[i] + 0.15 * sdr_ui.disp_peak[next];
+    }
+
+    let mut avg_pts = Vec::with_capacity(SDR_NUM_BINS);
     let mut peak_pts = Vec::with_capacity(SDR_NUM_BINS);
     for i in 0..SDR_NUM_BINS {
         let f = sdr.start_mhz as f32 + i as f32;
         let x = freq_to_x(f);
-        let y = dbm_to_y(sdr.bins[i] as f32);
-        let py = dbm_to_y(sdr.peak_bins[i] as f32);
-        live_pts.push(Pos2::new(x, y));
-        peak_pts.push(Pos2::new(x, py));
-
-        let c = sdr_ui.palette.color32(sdr.bins[i], sdr.floor_dbm);
-        let fill = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 155);
-        let bar = Rect::from_min_max(
-            Pos2::new((x - bin_w * 0.45).max(plot.min.x), y),
-            Pos2::new((x + bin_w * 0.45).min(plot.max.x), plot.max.y),
-        );
-        painter.rect_filled(bar, 0.0, fill);
+        avg_pts.push(Pos2::new(x, dbm_to_y(avg_smooth[i])));
+        peak_pts.push(Pos2::new(x, dbm_to_y(peak_smooth[i])));
     }
 
+    // Layer 1: Soft translucent gradient-like quads between Average and Peak Hold (burstiness ribbon).
+    if sdr_ui.show_peak_hold && avg_pts.len() >= 2 {
+        let ribbon_col = Color32::from_rgba_unmultiplied(250, 204, 21, 26);
+        for i in 0..(SDR_NUM_BINS - 1) {
+            let quad = vec![avg_pts[i], avg_pts[i + 1], peak_pts[i + 1], peak_pts[i]];
+            painter.add(egui::Shape::convex_polygon(quad, ribbon_col, Stroke::NONE));
+        }
+    }
+
+    // Layer 2: Smooth filled spectrum area under the averaged curve (palette-tinted).
+    if avg_pts.len() >= 2 {
+        for i in 0..(SDR_NUM_BINS - 1) {
+            let mid_dbm = ((avg_smooth[i] + avg_smooth[i + 1]) * 0.5).round() as i8;
+            let c = sdr_ui.palette.color32(mid_dbm, sdr.floor_dbm);
+            let fill = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 125);
+            let quad = vec![
+                avg_pts[i],
+                avg_pts[i + 1],
+                Pos2::new(avg_pts[i + 1].x, plot.max.y),
+                Pos2::new(avg_pts[i].x, plot.max.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(quad, fill, Stroke::NONE));
+        }
+    }
+
+    // Layer 3: Instantaneous live burst impulses (only when a live packet rises > 3 dB above avg).
+    for i in 0..SDR_NUM_BINS {
+        let live_v = sdr.bins[i] as f32;
+        if live_v > avg_smooth[i] + 3.0 {
+            let x = avg_pts[i].x;
+            let y_live = dbm_to_y(live_v);
+            let c = sdr_ui.palette.color32(sdr.bins[i], sdr.floor_dbm);
+            painter.line_segment(
+                [Pos2::new(x, avg_pts[i].y), Pos2::new(x, y_live)],
+                Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 170)),
+            );
+            painter.circle_filled(Pos2::new(x, y_live), 2.2, Color32::from_rgb(248, 250, 252));
+        }
+    }
+
+    // Layer 4: Glowing Peak Hold envelope + crisp Averaged trace.
     if sdr_ui.show_peak_hold && peak_pts.len() >= 2 {
         painter.add(egui::Shape::line(
-            peak_pts,
-            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(253, 224, 71, 210)),
+            peak_pts.clone(),
+            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(250, 204, 21, 45)),
         ));
-    }
-    if live_pts.len() >= 2 {
         painter.add(egui::Shape::line(
-            live_pts,
-            Stroke::new(2.0_f32, Color32::from_rgb(56, 189, 248)),
+            peak_pts,
+            Stroke::new(1.8_f32, Color32::from_rgba_unmultiplied(253, 224, 71, 235)),
         ));
     }
+    if avg_pts.len() >= 2 {
+        painter.add(egui::Shape::line(
+            avg_pts.clone(),
+            Stroke::new(4.5_f32, Color32::from_rgba_unmultiplied(56, 189, 248, 55)),
+        ));
+        painter.add(egui::Shape::line(
+            avg_pts,
+            Stroke::new(2.2_f32, Color32::from_rgb(56, 189, 248)),
+        ));
+    }
+
+    // Subtle top-right trace legend.
+    painter.text(
+        Pos2::new(plot.max.x - 6.0, plot.min.y + 4.0),
+        Align2::RIGHT_TOP,
+        if sdr_ui.show_peak_hold {
+            "━ Avg   ━ Peak   • Live burst"
+        } else {
+            "━ Avg   • Live burst"
+        },
+        FontId::monospace(9.5),
+        Color32::from_rgba_unmultiplied(203, 213, 225, 190),
+    );
 
     // Frequency axis ticks (every 10 MHz)
     for f in (2405..=2480).step_by(10) {
@@ -578,18 +730,22 @@ pub fn draw_sdr_view(
         );
 
         let tip = format!(
-            "{} MHz  |  Live: {} dBm  |  Peak: {} dBm  |  {}",
+            "{} MHz  |  Live: {}  Avg: {:.0}  Peak: {:.0} dBm  |  {}",
             freq,
             sdr.bins[bin],
-            sdr.peak_bins[bin],
+            sdr_ui.disp_avg[bin],
+            sdr_ui.disp_peak[bin],
             describe_freq(freq)
         );
-        let tip_x = x.clamp(plot.min.x + 150.0, plot.max.x - 150.0);
-        let tip_rect = Rect::from_center_size(Pos2::new(tip_x, plot.min.y + 22.0), Vec2::new(310.0, 20.0));
-        painter.rect_filled(tip_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(15, 23, 42, 230));
+        let tip_font = FontId::monospace(10.5);
+        let galley = painter.layout_no_wrap(tip.clone(), tip_font.clone(), Color32::from_rgb(226, 232, 240));
+        let tip_w = (galley.size().x + 18.0).min(plot.width() - 12.0);
+        let tip_x = x.clamp(plot.min.x + tip_w * 0.5 + 4.0, plot.max.x - tip_w * 0.5 - 4.0);
+        let tip_rect = Rect::from_center_size(Pos2::new(tip_x, plot.min.y + 24.0), Vec2::new(tip_w, 22.0));
+        painter.rect_filled(tip_rect, CornerRadius::same(5), Color32::from_rgba_unmultiplied(15, 23, 42, 235));
         painter.rect_stroke(
             tip_rect,
-            CornerRadius::same(4),
+            CornerRadius::same(5),
             Stroke::new(1.0_f32, Color32::from_rgb(56, 189, 248)),
             egui::StrokeKind::Inside,
         );
@@ -597,7 +753,7 @@ pub fn draw_sdr_view(
             tip_rect.center(),
             Align2::CENTER_CENTER,
             tip,
-            FontId::monospace(10.5),
+            tip_font,
             Color32::from_rgb(226, 232, 240),
         );
     }
