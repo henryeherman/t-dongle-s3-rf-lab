@@ -98,29 +98,77 @@ fn lerp_stops(stops: &[(f32, [f32; 3])], t: f32) -> [u8; 3] {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum SdrAvgMode {
-    Off,
-    Fast,
+pub enum SdrAvgWindow {
+    Raw,
+    W8,
     #[default]
-    Smooth,
+    W25,
+    W60,
+    W120,
 }
 
-impl SdrAvgMode {
-    pub fn label(self) -> &'static str {
+impl SdrAvgWindow {
+    pub const ALL: [SdrAvgWindow; 5] = [
+        SdrAvgWindow::Raw,
+        SdrAvgWindow::W8,
+        SdrAvgWindow::W25,
+        SdrAvgWindow::W60,
+        SdrAvgWindow::W120,
+    ];
+
+    pub fn sweeps(self) -> usize {
         match self {
-            SdrAvgMode::Off => "Raw",
-            SdrAvgMode::Fast => "Fast",
-            SdrAvgMode::Smooth => "Smooth",
+            SdrAvgWindow::Raw => 1,
+            SdrAvgWindow::W8 => 8,
+            SdrAvgWindow::W25 => 25,
+            SdrAvgWindow::W60 => 60,
+            SdrAvgWindow::W120 => 120,
         }
     }
 
-    pub fn alpha(self) -> f32 {
+    pub fn label(self) -> &'static str {
         match self {
-            SdrAvgMode::Off => 1.0,
-            SdrAvgMode::Fast => 0.35,
-            SdrAvgMode::Smooth => 0.14,
+            SdrAvgWindow::Raw => "1 (Raw)",
+            SdrAvgWindow::W8 => "8 (~0.8s)",
+            SdrAvgWindow::W25 => "25 (~2.5s)",
+            SdrAvgWindow::W60 => "60 (~6s)",
+            SdrAvgWindow::W120 => "120 (~12s)",
         }
     }
+}
+
+/// Computes true RF linear-power (RMS) average in dBm over the newest `n` sweeps
+/// for a given frequency bin: `10 * log10(mean(10^(dBm/10)))`.
+/// Unlike arithmetic dBm averaging, linear-power integration preserves real burst
+/// energy so active Wi-Fi/BLE bands rise tall and cleanly above the noise floor.
+fn rms_power_dbm(waterfall: &VecDeque<[i8; SDR_NUM_BINS]>, bin: usize, max_sweeps: usize) -> f32 {
+    let count = waterfall.len().min(max_sweeps);
+    if count == 0 {
+        return -100.0;
+    }
+    if count == 1 {
+        return waterfall[0][bin] as f32;
+    }
+    let mut sum_mw: f64 = 0.0;
+    for row in waterfall.iter().take(count) {
+        let dbm = row[bin] as f64;
+        sum_mw += 10.0_f64.powf(dbm / 10.0);
+    }
+    let mean_mw = (sum_mw / count as f64).max(1e-12);
+    (10.0 * mean_mw.log10()).clamp(-100.0, -20.0) as f32
+}
+
+fn band_rms_dbm(bins: &[f32; SDR_NUM_BINS], start_idx: usize, end_idx: usize) -> f32 {
+    let end = end_idx.min(SDR_NUM_BINS);
+    if start_idx >= end {
+        return -100.0;
+    }
+    let mut sum_mw: f64 = 0.0;
+    let n = (end - start_idx) as f64;
+    for &v in &bins[start_idx..end] {
+        sum_mw += 10.0_f64.powf(v as f64 / 10.0);
+    }
+    (10.0 * (sum_mw / n).max(1e-12).log10()).clamp(-100.0, -20.0) as f32
 }
 
 #[derive(Clone)]
@@ -164,7 +212,7 @@ impl Default for SdrState {
 
 pub struct SdrUiState {
     pub palette: SdrPalette,
-    pub avg_mode: SdrAvgMode,
+    pub avg_window: SdrAvgWindow,
     pub peak_decay: bool,
     pub show_wifi_bands: bool,
     pub show_ble_markers: bool,
@@ -182,7 +230,7 @@ impl Default for SdrUiState {
     fn default() -> Self {
         Self {
             palette: SdrPalette::Inferno,
-            avg_mode: SdrAvgMode::Smooth,
+            avg_window: SdrAvgWindow::W25,
             peak_decay: true,
             show_wifi_bands: true,
             show_ble_markers: true,
@@ -333,20 +381,23 @@ pub fn draw_sdr_view(
                     }
                 }
                 ui.separator();
-                ui.label(RichText::new("Avg:").small().weak());
-                for mode in [SdrAvgMode::Off, SdrAvgMode::Fast, SdrAvgMode::Smooth] {
+                ui.label(RichText::new("Power Avg Window:").small().weak());
+                for win in SdrAvgWindow::ALL {
                     if ui
-                        .selectable_label(sdr_ui.avg_mode == mode, mode.label())
+                        .selectable_label(sdr_ui.avg_window == win, win.label())
+                        .on_hover_text(
+                            "True RF linear-power (RMS) integration over N sweeps — longer windows give taller, cleaner band energy domes",
+                        )
                         .clicked()
                     {
-                        sdr_ui.avg_mode = mode;
+                        sdr_ui.avg_window = win;
                     }
                 }
                 ui.separator();
                 ui.checkbox(&mut sdr_ui.show_peak_hold, "Peak Hold");
                 if sdr_ui.show_peak_hold {
                     ui.checkbox(&mut sdr_ui.peak_decay, "Decay")
-                        .on_hover_text("Slowly decay peak hold (~2 dB/s) instead of infinite max-hold");
+                        .on_hover_text("Slowly decay peak hold (~1.5 dB/s) instead of infinite max-hold");
                 }
                 ui.separator();
                 ui.checkbox(&mut sdr_ui.show_wifi_bands, "Wi-Fi Ch 1/6/11");
@@ -356,35 +407,41 @@ pub fn draw_sdr_view(
     regions.register("sdr_controls", ctl_resp.response.rect);
     regions.sdr_start_mhz = sdr.start_mhz;
 
-    // Update UI-side EMA average + decaying peak-hold whenever a new sweep arrives.
+    // Recompute true linear-power (RMS) bucket average across the selected sweep window
+    // (instantaneous when changing window size!) and update peak-hold envelope.
+    let win_sweeps = sdr_ui.avg_window.sweeps();
+    if !sdr.waterfall.is_empty() {
+        for i in 0..SDR_NUM_BINS {
+            sdr_ui.disp_avg[i] = rms_power_dbm(&sdr.waterfall, i, win_sweeps);
+        }
+        if !sdr_ui.disp_initialized {
+            sdr_ui.disp_peak = sdr_ui.disp_avg;
+            sdr_ui.disp_initialized = true;
+        }
+    }
     if sdr.seq > 0 && sdr.seq != sdr_ui.last_seq_smoothed && !sdr.paused {
-        let alpha = sdr_ui.avg_mode.alpha();
-        // ~2 dB/sec decay normalized by frame rate (clamped for safety).
+        // ~1.5 dB/sec gentle decay normalized by frame rate.
         let decay_step = if sdr_ui.peak_decay {
-            (2.2 / sdr.fps.max(4.0)).clamp(0.05, 0.6)
+            (1.5 / sdr.fps.max(4.0)).clamp(0.04, 0.45)
         } else {
             0.0
         };
-        if !sdr_ui.disp_initialized {
-            for i in 0..SDR_NUM_BINS {
-                let v = sdr.bins[i] as f32;
-                sdr_ui.disp_avg[i] = v;
+        for i in 0..SDR_NUM_BINS {
+            let v = (sdr.bins[i] as f32).max(sdr_ui.disp_avg[i]);
+            if v >= sdr_ui.disp_peak[i] {
                 sdr_ui.disp_peak[i] = v;
-            }
-            sdr_ui.disp_initialized = true;
-        } else {
-            for i in 0..SDR_NUM_BINS {
-                let v = sdr.bins[i] as f32;
-                sdr_ui.disp_avg[i] = sdr_ui.disp_avg[i] * (1.0 - alpha) + v * alpha;
-                if v >= sdr_ui.disp_peak[i] {
-                    sdr_ui.disp_peak[i] = v;
-                } else if decay_step > 0.0 {
-                    sdr_ui.disp_peak[i] = (sdr_ui.disp_peak[i] - decay_step).max(sdr_ui.disp_avg[i]);
-                }
+            } else if decay_step > 0.0 {
+                sdr_ui.disp_peak[i] = (sdr_ui.disp_peak[i] - decay_step).max(sdr_ui.disp_avg[i]);
             }
         }
         sdr_ui.last_seq_smoothed = sdr.seq;
     }
+
+    // Per-band integrated energy readout (Ch 1, Ch 6, Ch 11, BLE 39)
+    let ch1_dbm = band_rms_dbm(&sdr_ui.disp_avg, 0, 21);
+    let ch6_dbm = band_rms_dbm(&sdr_ui.disp_avg, 25, 46);
+    let ch11_dbm = band_rms_dbm(&sdr_ui.disp_avg, 50, 71);
+    let ble39_dbm = band_rms_dbm(&sdr_ui.disp_avg, 77, 80);
 
     ui.add_space(8.0);
 
@@ -427,12 +484,12 @@ pub fn draw_sdr_view(
         plot.max.y - t * plot.height()
     };
 
-    // Wi-Fi 20 MHz channel band shading (Ch 1, 6, 11)
+    // Wi-Fi 20 MHz channel band shading (Ch 1, 6, 11) with live integrated RMS band energy!
     if sdr_ui.show_wifi_bands {
-        for (ch, center, col) in [
-            ("Ch 1", 2412.0f32, Color32::from_rgba_unmultiplied(56, 189, 248, 20)),
-            ("Ch 6", 2437.0f32, Color32::from_rgba_unmultiplied(74, 222, 128, 20)),
-            ("Ch 11", 2462.0f32, Color32::from_rgba_unmultiplied(251, 191, 36, 20)),
+        for (ch, center, band_dbm, col) in [
+            ("Ch 1", 2412.0f32, ch1_dbm, Color32::from_rgba_unmultiplied(56, 189, 248, 20)),
+            ("Ch 6", 2437.0f32, ch6_dbm, Color32::from_rgba_unmultiplied(74, 222, 128, 20)),
+            ("Ch 11", 2462.0f32, ch11_dbm, Color32::from_rgba_unmultiplied(251, 191, 36, 20)),
         ] {
             let x0 = freq_to_x(center - 10.0);
             let x1 = freq_to_x(center + 10.0);
@@ -446,9 +503,9 @@ pub fn draw_sdr_view(
             painter.text(
                 Pos2::new(cx, plot.min.y - 3.0),
                 Align2::CENTER_BOTTOM,
-                ch,
+                format!("{ch}  ({band_dbm:.0} dBm)"),
                 FontId::monospace(10.5),
-                Color32::from_rgb(148, 163, 184),
+                Color32::from_rgb(203, 213, 225),
             );
         }
     }
@@ -500,7 +557,7 @@ pub fn draw_sdr_view(
     for i in 0..SDR_NUM_BINS {
         let prev = i.saturating_sub(1);
         let next = (i + 1).min(SDR_NUM_BINS - 1);
-        if sdr_ui.avg_mode == SdrAvgMode::Off {
+        if sdr_ui.avg_window == SdrAvgWindow::Raw {
             avg_smooth[i] = sdr.bins[i] as f32;
         } else {
             avg_smooth[i] =
@@ -581,17 +638,17 @@ pub fn draw_sdr_view(
         ));
     }
 
-    // Subtle top-right trace legend.
+    // Subtle top-right trace legend (includes BLE39 RMS power).
     painter.text(
         Pos2::new(plot.max.x - 6.0, plot.min.y + 4.0),
         Align2::RIGHT_TOP,
         if sdr_ui.show_peak_hold {
-            "━ Avg   ━ Peak   • Live burst"
+            format!("━ RMS Avg ({} sweeps)   ━ Peak   • Burst   BLE39: {ble39_dbm:.0} dBm", win_sweeps)
         } else {
-            "━ Avg   • Live burst"
+            format!("━ RMS Avg ({} sweeps)   • Burst   BLE39: {ble39_dbm:.0} dBm", win_sweeps)
         },
         FontId::monospace(9.5),
-        Color32::from_rgba_unmultiplied(203, 213, 225, 190),
+        Color32::from_rgba_unmultiplied(203, 213, 225, 195),
     );
 
     // Frequency axis ticks (every 10 MHz)
