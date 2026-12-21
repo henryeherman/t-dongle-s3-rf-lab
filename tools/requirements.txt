@@ -21,6 +21,7 @@ ply>=3.10
 Jinja2>=3.1
 cryptography>=42.0
 cbor2>=5.4
+click>=8.0
 
 # Protobuf + Pigweed RPC / HDLC / nanopb codegen
 # grpcio-tools provides a modern libprotoc (>=33) matching protobuf 6.x

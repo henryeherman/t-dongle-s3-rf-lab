@@ -31,6 +31,7 @@ target_sources(app PRIVATE
   src/ble_scanner.cc
   src/distance_estimator.cc
   src/main.cc
+  src/ota_updater.cc
   src/pet_view.cc
   src/rpc_server.cc
   src/screen.cc

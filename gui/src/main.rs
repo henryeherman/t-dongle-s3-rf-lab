@@ -40,6 +40,7 @@ struct DongleApp {
     led_override: bool,
     led_rgb: [u8; 3],
     banner_input: String,
+    ota_file_path: String,
     bootrom_armed: bool,
 
     drawer: DrawerTab,
@@ -76,6 +77,7 @@ impl DongleApp {
             led_override: false,
             led_rgb: [0, 180, 255],
             banner_input: String::new(),
+            ota_file_path: "build/app/zephyr/zephyr.signed.bin".to_string(),
             bootrom_armed: false,
             drawer: DrawerTab::Shell,
             shell_input: String::new(),
@@ -127,6 +129,9 @@ impl eframe::App for DongleApp {
             usb_drive_mode,
             storage_snap,
             sd_notice,
+            ota_snap,
+            ota_progress,
+            ota_notice,
             lcd_snapshot,
             shell_history,
             logs_snapshot,
@@ -159,6 +164,9 @@ impl eframe::App for DongleApp {
                 usb_mode,
                 st.storage.clone(),
                 st.sd_notice.clone(),
+                st.ota.clone(),
+                st.ota_progress,
+                st.ota_notice.clone(),
                 st.lcd_frame.clone(),
                 st.shell_history.clone(),
                 st.logs.iter().cloned().collect::<Vec<_>>(),
@@ -579,7 +587,83 @@ impl eframe::App for DongleApp {
                     ui.separator();
                     ui.add_space(6.0);
 
-                    // 6. Bootloader (2-step arm to prevent accidental click)
+                    // 6. MCUboot A/B Firmware Update (microSD + Pigweed RPC)
+                    ui.strong("Firmware Update (MCUboot)");
+                    ui.add_space(4.0);
+                    if let Some(ref ota) = ota_snap {
+                        let badge = if ota.mcuboot_enabled {
+                            if ota.confirmed {
+                                format!("{} • Confirmed ✓", ota.fw_version)
+                            } else {
+                                format!("{} • Testing (unconfirmed)", ota.fw_version)
+                            }
+                        } else {
+                            "MCUboot not active".to_string()
+                        };
+                        ui.label(
+                            RichText::new(badge)
+                                .small()
+                                .color(if ota.mcuboot_enabled && ota.confirmed {
+                                    Color32::from_rgb(74, 222, 128)
+                                } else {
+                                    Color32::from_rgb(250, 204, 21)
+                                }),
+                        );
+                    }
+                    if let Some((done, total)) = ota_progress {
+                        let frac = if total > 0 {
+                            (done as f32 / total as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        ui.add(
+                            egui::ProgressBar::new(frac)
+                                .text(format!("{} / {} KB", done / 1024, total / 1024))
+                                .animate(true),
+                        );
+                    }
+                    ui.add_enabled_ui(connected && !usb_drive_mode && ota_progress.is_none(), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.ota_file_path)
+                                    .hint_text("zephyr.signed.bin")
+                                    .desired_width(195.0),
+                            );
+                            if ui
+                                .button("Flash via RPC")
+                                .on_hover_text(
+                                    "Stream signed MCUboot .bin into slot1 over Pigweed RPC and reboot to swap",
+                                )
+                                .clicked()
+                            {
+                                self.worker
+                                    .send(UiCommand::OtaStreamFile(self.ota_file_path.clone()));
+                            }
+                        });
+                        if ui
+                            .button("Flash /SD:/update.bin")
+                            .on_hover_text(
+                                "Copy /SD:/update.bin from microSD into MCUboot slot1 and reboot to swap",
+                            )
+                            .clicked()
+                        {
+                            self.worker
+                                .send(UiCommand::ApplySdUpdate("update.bin".to_string()));
+                        }
+                    });
+                    if let Some(ref note) = ota_notice {
+                        ui.label(
+                            RichText::new(note)
+                                .small()
+                                .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                    }
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    // 7. Bootloader (2-step arm to prevent accidental click)
                     ui.strong("Device Control");
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {

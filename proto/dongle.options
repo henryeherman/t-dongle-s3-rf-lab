@@ -44,3 +44,9 @@ tdongle.SdPathRequest.path max_size:64
 tdongle.SdFileEntry.name max_size:64
 tdongle.SdFileChunk.data max_size:256
 tdongle.SdActionResponse.message max_size:64
+
+tdongle.OtaInfo.fw_version max_size:32
+tdongle.OtaChunkRequest.data max_size:256
+tdongle.OtaResponse.message max_size:64
+tdongle.SdWriteChunkRequest.path max_size:64
+tdongle.SdWriteChunkRequest.data max_size:256

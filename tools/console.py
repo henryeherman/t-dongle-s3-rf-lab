@@ -468,6 +468,11 @@ def run_cli_oneshot(client: DongleClient, args: argparse.Namespace) -> int:
         else:
             sys.stdout.buffer.write(data)
         return 0
+    if args.sd_put is not None:
+        local_path, remote_path = args.sd_put
+        n = client.sd_write(local_path, remote_path)
+        print(f"Uploaded {local_path} -> /SD:/{remote_path} ({n} B)")
+        return 0
     if args.sd_rm is not None:
         res = client.sd_delete(args.sd_rm)
         print(res.message)
@@ -479,6 +484,34 @@ def run_cli_oneshot(client: DongleClient, args: argparse.Namespace) -> int:
     if args.usb_exit:
         res = client.exit_usb_drive_mode()
         print(res.message)
+        return 0 if res.ok else 1
+    if args.ota_info:
+        info = client.ota_info()
+        print(
+            f"Firmware:   {info.fw_version}\n"
+            f"MCUboot:    {'ENABLED' if info.mcuboot_enabled else 'DISABLED'} "
+            f"({'CONFIRMED' if info.confirmed else 'PENDING CONFIRM'})\n"
+            f"Slot1 Max:  {info.slot1_max_bytes // 1024} KB ({info.slot1_max_bytes} B)\n"
+            f"Active OTA: {'YES' if info.in_progress else 'no'} "
+            f"({info.bytes_written}/{info.total_bytes} B)"
+        )
+        return 0
+    if args.ota_sd is not None:
+        print(f"Flashing /SD:/{args.ota_sd} into MCUboot slot1...")
+        res = client.ota_apply_sd(args.ota_sd)
+        print(res.message)
+        return 0 if res.ok else 1
+    if args.ota_file is not None:
+        last_pct = [-1]
+
+        def _prog(done: int, total: int) -> None:
+            pct = (done * 100) // max(1, total)
+            if pct >= last_pct[0] + 5 or done == total:
+                last_pct[0] = pct
+                print(f"\rStreaming OTA: {pct:3d}% ({done // 1024}/{total // 1024} KB)", end="", flush=True)
+
+        res = client.ota_stream_file(args.ota_file, reboot=True, progress_cb=_prog)
+        print(f"\n{res.message}")
         return 0 if res.ok else 1
     return 0
 
@@ -569,6 +602,13 @@ def main() -> int:
     )
     parser.add_argument("--sd-get", default=None, help="Download a file from /SD:/<path>")
     parser.add_argument("-o", "--out", default=None, help="Output file path for --sd-get")
+    parser.add_argument(
+        "--sd-put",
+        nargs=2,
+        metavar=("LOCAL", "REMOTE"),
+        default=None,
+        help="Upload a local file to /SD:/<REMOTE> (creates parent directories)",
+    )
     parser.add_argument("--sd-rm", default=None, help="Delete a file at /SD:/<path>")
     parser.add_argument(
         "--usb-drive",
@@ -579,6 +619,19 @@ def main() -> int:
         "--usb-exit",
         action="store_true",
         help="Exit USB Flash Drive mode cleanly and reboot back into RF Lab mode",
+    )
+    parser.add_argument("--ota-info", action="store_true", help="Print MCUboot OTA slot info")
+    parser.add_argument(
+        "--ota-sd",
+        nargs="?",
+        const="update.bin",
+        default=None,
+        help="Flash signed MCUboot image from /SD:/[update.bin] into slot1 and reboot",
+    )
+    parser.add_argument(
+        "--ota-file",
+        default=None,
+        help="Stream a local zephyr.signed.bin into MCUboot slot1 over Pigweed RPC and reboot",
     )
     args = parser.parse_args()
 
@@ -609,9 +662,13 @@ def main() -> int:
             args.sd_load_cfg,
             args.sd_ls is not None,
             args.sd_get is not None,
+            args.sd_put is not None,
             args.sd_rm is not None,
             args.usb_drive,
             args.usb_exit,
+            args.ota_info,
+            args.ota_sd is not None,
+            args.ota_file is not None,
         ]
     )
 

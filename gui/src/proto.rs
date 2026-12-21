@@ -58,6 +58,12 @@ pub mod methods {
     pub const STORAGE_LOAD_CONFIG: u32 = hash_65599("LoadConfig");
     pub const STORAGE_ENTER_USB_DRIVE_MODE: u32 = hash_65599("EnterUsbDriveMode");
     pub const STORAGE_EXIT_USB_DRIVE_MODE: u32 = hash_65599("ExitUsbDriveMode");
+    pub const STORAGE_GET_OTA_INFO: u32 = hash_65599("GetOtaInfo");
+    pub const STORAGE_APPLY_SD_UPDATE: u32 = hash_65599("ApplySdUpdate");
+    pub const STORAGE_OTA_BEGIN: u32 = hash_65599("OtaBegin");
+    pub const STORAGE_OTA_WRITE_CHUNK: u32 = hash_65599("OtaWriteChunk");
+    pub const STORAGE_OTA_FINISH: u32 = hash_65599("OtaFinish");
+    pub const STORAGE_OTA_ABORT: u32 = hash_65599("OtaAbort");
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +272,60 @@ pub struct SdActionResponse {
     #[prost(bool, tag = "1")]
     pub ok: bool,
     #[prost(string, tag = "2")]
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SdPathRequest {
+    #[prost(string, tag = "1")]
+    pub path: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct OtaInfo {
+    #[prost(bool, tag = "1")]
+    pub mcuboot_enabled: bool,
+    #[prost(bool, tag = "2")]
+    pub confirmed: bool,
+    #[prost(uint32, tag = "3")]
+    pub slot1_max_bytes: u32,
+    #[prost(bool, tag = "4")]
+    pub in_progress: bool,
+    #[prost(uint32, tag = "5")]
+    pub bytes_written: u32,
+    #[prost(uint32, tag = "6")]
+    pub total_bytes: u32,
+    #[prost(string, tag = "7")]
+    pub fw_version: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct OtaBeginRequest {
+    #[prost(uint32, tag = "1")]
+    pub total_bytes: u32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct OtaChunkRequest {
+    #[prost(uint32, tag = "1")]
+    pub offset: u32,
+    #[prost(bytes = "vec", tag = "2")]
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct OtaFinishRequest {
+    #[prost(bool, tag = "1")]
+    pub reboot: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct OtaResponse {
+    #[prost(bool, tag = "1")]
+    pub ok: bool,
+    #[prost(uint32, tag = "2")]
+    pub bytes_written: u32,
+    #[prost(string, tag = "3")]
     pub message: String,
 }
 

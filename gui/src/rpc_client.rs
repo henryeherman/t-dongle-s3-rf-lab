@@ -554,4 +554,64 @@ impl RpcClient {
             Duration::from_secs(3),
         )
     }
+
+    // MCUboot A/B firmware updates (SD drop-in + Pigweed RPC streaming)
+    pub fn get_ota_info(&mut self) -> Result<OtaInfo, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_GET_OTA_INFO,
+            &Empty {},
+            Duration::from_secs(3),
+        )
+    }
+
+    pub fn apply_sd_update(&mut self, rel_path: &str) -> Result<OtaResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_APPLY_SD_UPDATE,
+            &SdPathRequest {
+                path: rel_path.to_string(),
+            },
+            Duration::from_secs(60),
+        )
+    }
+
+    pub fn ota_begin(&mut self, total_bytes: u32) -> Result<OtaResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_OTA_BEGIN,
+            &OtaBeginRequest { total_bytes },
+            Duration::from_secs(4),
+        )
+    }
+
+    pub fn ota_write_chunk(&mut self, offset: u32, data: &[u8]) -> Result<OtaResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_OTA_WRITE_CHUNK,
+            &OtaChunkRequest {
+                offset,
+                data: data.to_vec(),
+            },
+            Duration::from_secs(4),
+        )
+    }
+
+    pub fn ota_finish(&mut self, reboot: bool) -> Result<OtaResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_OTA_FINISH,
+            &OtaFinishRequest { reboot },
+            Duration::from_secs(6),
+        )
+    }
+
+    pub fn ota_abort(&mut self) -> Result<OtaResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_OTA_ABORT,
+            &Empty {},
+            Duration::from_secs(3),
+        )
+    }
 }

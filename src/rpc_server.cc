@@ -32,6 +32,7 @@
 #include "pw_rpc/server.h"
 #include "ble_scanner.h"
 #include "distance_estimator.h"
+#include "ota_updater.h"
 #include "pw_span/span.h"
 #include "pw_stream/stream.h"
 #include "sd_storage.h"
@@ -730,6 +731,23 @@ class StorageService final
     }
   }
 
+  pw::Status WriteFileChunk(const tdongle_SdWriteChunkRequest& request,
+                            tdongle_SdActionResponse& response) {
+    if (tdongle::IsUsbDriveModeActive()) {
+      response = tdongle_SdActionResponse_init_zero;
+      response.ok = false;
+      std::strncpy(response.message, "In USB Drive Mode; exit first",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
+    const auto r = tdongle::WriteSdFileChunk(
+        request.path, request.offset, request.data.bytes, request.data.size);
+    response = tdongle_SdActionResponse_init_zero;
+    response.ok = r.ok;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
   pw::Status DeleteFile(const tdongle_SdPathRequest& request,
                         tdongle_SdActionResponse& response) {
     if (tdongle::IsUsbDriveModeActive()) {
@@ -777,6 +795,76 @@ class StorageService final
     response.ok = true;
     std::strncpy(response.message, "Rebooting into RF Lab Mode...",
                  sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status GetOtaInfo(const tdongle_Empty&, tdongle_OtaInfo& response) {
+    const auto st = tdongle::GetOtaStatus();
+    response = tdongle_OtaInfo_init_zero;
+    response.mcuboot_enabled = st.mcuboot_enabled;
+    response.confirmed = st.confirmed;
+    response.slot1_max_bytes = st.slot1_max_bytes;
+    response.in_progress = st.in_progress;
+    response.bytes_written = st.bytes_written;
+    response.total_bytes = st.total_bytes;
+    std::strncpy(response.fw_version, st.fw_version,
+                 sizeof(response.fw_version) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status ApplySdUpdate(const tdongle_SdPathRequest& request,
+                           tdongle_OtaResponse& response) {
+    response = tdongle_OtaResponse_init_zero;
+    if (tdongle::IsUsbDriveModeActive()) {
+      response.ok = false;
+      std::strncpy(response.message, "In USB Drive Mode; exit first",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
+    const auto r = tdongle::ApplySdFirmwareUpdate(request.path, nullptr);
+    response.ok = r.ok;
+    response.bytes_written = r.bytes_written;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status OtaBegin(const tdongle_OtaBeginRequest& request,
+                      tdongle_OtaResponse& response) {
+    const auto r = tdongle::OtaStreamBegin(request.total_bytes);
+    response = tdongle_OtaResponse_init_zero;
+    response.ok = r.ok;
+    response.bytes_written = r.bytes_written;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status OtaWriteChunk(const tdongle_OtaChunkRequest& request,
+                           tdongle_OtaResponse& response) {
+    const auto r = tdongle::OtaStreamWriteChunk(
+        request.offset, request.data.bytes, request.data.size);
+    response = tdongle_OtaResponse_init_zero;
+    response.ok = r.ok;
+    response.bytes_written = r.bytes_written;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status OtaFinish(const tdongle_OtaFinishRequest& request,
+                       tdongle_OtaResponse& response) {
+    const auto r = tdongle::OtaStreamFinish(request.reboot);
+    response = tdongle_OtaResponse_init_zero;
+    response.ok = r.ok;
+    response.bytes_written = r.bytes_written;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
+  pw::Status OtaAbort(const tdongle_Empty&, tdongle_OtaResponse& response) {
+    const auto r = tdongle::OtaStreamAbort();
+    response = tdongle_OtaResponse_init_zero;
+    response.ok = r.ok;
+    response.bytes_written = r.bytes_written;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
     return pw::OkStatus();
   }
 

@@ -416,6 +416,31 @@ class DongleClient:
             buf.extend(chunk.data)
         return res.status, bytes(buf)
 
+    def sd_write(
+        self,
+        local_path: str | pathlib.Path,
+        remote_path: str,
+        chunk_size: int = 256,
+        progress_cb: Callable[[int, int], None] | None = None,
+    ) -> int:
+        data = pathlib.Path(local_path).read_bytes()
+        total = len(data)
+        offset = 0
+        while True:
+            chunk = data[offset : offset + chunk_size]
+            res = self.storage.WriteFileChunk(
+                path=remote_path, offset=offset, data=chunk, pw_rpc_timeout_s=5.0
+            )
+            if res.status is not Status.OK or not res.response.ok:
+                msg = res.response.message if res.status is Status.OK else str(res.status)
+                raise RuntimeError(f"WriteFileChunk({remote_path}@{offset}) failed: {msg}")
+            offset += len(chunk)
+            if progress_cb is not None:
+                progress_cb(offset, total)
+            if len(chunk) < chunk_size:
+                break
+        return total
+
     def sd_delete(self, path: str, timeout_s: float = 5.0):
         res = self.storage.DeleteFile(path=path, pw_rpc_timeout_s=timeout_s)
         if res.status is not Status.OK:
@@ -433,6 +458,59 @@ class DongleClient:
         if res.status is not Status.OK:
             raise RuntimeError(f"Storage.ExitUsbDriveMode failed: {res.status}")
         return res.response
+
+    # MCUboot A/B firmware updates (SD drop-in + Pigweed RPC streaming).
+    def ota_info(self, timeout_s: float = 4.0):
+        res = self.storage.GetOtaInfo(pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.GetOtaInfo failed: {res.status}")
+        return res.response
+
+    def ota_apply_sd(self, path: str = "update.bin", timeout_s: float = 60.0):
+        res = self.storage.ApplySdUpdate(path=path, pw_rpc_timeout_s=timeout_s)
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.ApplySdUpdate failed: {res.status}")
+        return res.response
+
+    def ota_stream_file(
+        self,
+        bin_path: str | pathlib.Path,
+        reboot: bool = True,
+        progress_cb: Callable[[int, int], None] | None = None,
+        chunk_size: int = 256,
+    ):
+        data = pathlib.Path(bin_path).read_bytes()
+        total = len(data)
+        if total < 64 or data[:4] != b"\x3d\xb8\xf3\x96":
+            raise ValueError(
+                f"{bin_path} is not a signed MCUboot image (missing 0x96f3b83d header). "
+                "Use build/app/zephyr/zephyr.signed.bin!"
+            )
+        begin = self.storage.OtaBegin(total_bytes=total, pw_rpc_timeout_s=5.0)
+        if begin.status is not Status.OK or not begin.response.ok:
+            msg = begin.response.message if begin.status is Status.OK else str(begin.status)
+            raise RuntimeError(f"OtaBegin failed: {msg}")
+        offset = 0
+        try:
+            while offset < total:
+                chunk = data[offset : offset + chunk_size]
+                w = self.storage.OtaWriteChunk(
+                    offset=offset, data=chunk, pw_rpc_timeout_s=5.0
+                )
+                if w.status is not Status.OK or not w.response.ok:
+                    msg = w.response.message if w.status is Status.OK else str(w.status)
+                    raise RuntimeError(f"OtaWriteChunk@{offset} failed: {msg}")
+                offset += len(chunk)
+                if progress_cb is not None:
+                    progress_cb(offset, total)
+        except Exception:
+            self.storage.OtaAbort(pw_rpc_timeout_s=2.0)
+            raise
+        fin = self.storage.OtaFinish(reboot=reboot, pw_rpc_timeout_s=8.0)
+        if fin.status is not Status.OK or not fin.response.ok:
+            msg = fin.response.message if fin.status is Status.OK else str(fin.status)
+            raise RuntimeError(f"OtaFinish failed: {msg}")
+        return fin.response
 
     def close(self) -> None:
         if getattr(self, "_closed", False):

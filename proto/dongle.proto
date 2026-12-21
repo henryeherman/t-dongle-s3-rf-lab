@@ -266,6 +266,12 @@ message SdFileChunk {
   bool eof = 3;
 }
 
+message SdWriteChunkRequest {
+  string path = 1;
+  uint32 offset = 2;
+  bytes data = 3;
+}
+
 message SdActionResponse {
   bool ok = 1;
   string message = 2;
@@ -282,9 +288,47 @@ service Storage {
   rpc LoadConfig(Empty) returns (SdActionResponse);
   rpc ListFiles(SdPathRequest) returns (stream SdFileEntry);
   rpc ReadFile(SdPathRequest) returns (stream SdFileChunk);
+  rpc WriteFileChunk(SdWriteChunkRequest) returns (SdActionResponse);
   rpc DeleteFile(SdPathRequest) returns (SdActionResponse);
   // Safely unmounts /SD: and reboots into composite USB Mass Storage + CDC-ACM RPC mode.
   rpc EnterUsbDriveMode(Empty) returns (SdActionResponse);
   // From USB Drive Mode, cleanly disconnects USB MSC, syncs SD, and reboots to RF Lab mode.
   rpc ExitUsbDriveMode(Empty) returns (SdActionResponse);
+
+  // MCUboot A/B firmware updates (microSD drop-in /SD:/update.bin + RPC streaming).
+  rpc GetOtaInfo(Empty) returns (OtaInfo);
+  rpc ApplySdUpdate(SdPathRequest) returns (OtaResponse);
+  rpc OtaBegin(OtaBeginRequest) returns (OtaResponse);
+  rpc OtaWriteChunk(OtaChunkRequest) returns (OtaResponse);
+  rpc OtaFinish(OtaFinishRequest) returns (OtaResponse);
+  rpc OtaAbort(Empty) returns (OtaResponse);
+}
+
+message OtaInfo {
+  bool mcuboot_enabled = 1;
+  bool confirmed = 2;
+  uint32 slot1_max_bytes = 3;
+  bool in_progress = 4;
+  uint32 bytes_written = 5;
+  uint32 total_bytes = 6;
+  string fw_version = 7;
+}
+
+message OtaBeginRequest {
+  uint32 total_bytes = 1;
+}
+
+message OtaChunkRequest {
+  uint32 offset = 1;
+  bytes data = 2;
+}
+
+message OtaFinishRequest {
+  bool reboot = 1;
+}
+
+message OtaResponse {
+  bool ok = 1;
+  uint32 bytes_written = 2;
+  string message = 3;
 }

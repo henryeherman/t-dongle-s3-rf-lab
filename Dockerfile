@@ -83,4 +83,4 @@ ENV CCACHE_DIR=/tmp/tdongle-home/.ccache
 ENV HOME=/tmp/tdongle-home
 
 WORKDIR /workspace
-CMD ["west", "build", "-d", "build-docker", "-p", "auto", "app"]
+CMD ["west", "build", "--sysbuild", "-b", "tdongle_s3/esp32s3/procpu", "-d", "build-docker", "-p", "auto", "app"]

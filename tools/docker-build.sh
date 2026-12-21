@@ -160,15 +160,15 @@ fi
 
 if (( DO_BUILD )); then
   INNER_SCRIPT+="
-echo '==> Building firmware inside Docker (${BUILD_DIR}, pristine=${PRISTINE})...'
-west build -d '${BUILD_DIR}' -p '${PRISTINE}' '${APP_NAME}'
+echo '==> Building firmware with MCUboot sysbuild inside Docker (${BUILD_DIR}, pristine=${PRISTINE})...'
+west build --sysbuild -b tdongle_s3/esp32s3/procpu -d '${BUILD_DIR}' -p '${PRISTINE}' '${APP_NAME}'
 "
 fi
 
 if (( DO_FLASH )); then
   INNER_SCRIPT+="
-echo '==> Flashing T-Dongle S3 on ${FLASH_DEV}...'
-west flash -d '${BUILD_DIR}' --no-rebuild --esp-device '${FLASH_DEV}'
+echo '==> Flashing T-Dongle S3 (MCUboot + app) on ${FLASH_DEV}...'
+west flash -d '${BUILD_DIR}' --skip-rebuild --esp-device '${FLASH_DEV}'
 "
 fi
 

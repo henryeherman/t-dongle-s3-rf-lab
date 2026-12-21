@@ -32,6 +32,9 @@ pub struct SharedState {
 
     pub status: Option<StatusResponse>,
     pub storage: Option<StorageInfo>,
+    pub ota: Option<OtaInfo>,
+    pub ota_progress: Option<(u32, u32)>,
+    pub ota_notice: Option<String>,
     pub sd_notice: Option<String>,
     pub wifi_notice: Option<String>,
     pub channels: Option<ChannelReport>,
@@ -93,6 +96,8 @@ pub enum UiCommand {
     SdSaveConfig,
     EnterUsbDriveMode,
     ExitUsbDriveMode,
+    ApplySdUpdate(String),
+    OtaStreamFile(String),
     RebootToBootloader,
 }
 
@@ -548,6 +553,142 @@ fn worker_loop(
                         }
                     }
                 }
+                UiCommand::ApplySdUpdate(path) => {
+                    if let Some(c) = client.as_mut() {
+                        set_busy(&state, &format!("Flashing /SD:/{path} to MCUboot slot1..."));
+                        match c.apply_sd_update(&path) {
+                            Ok(resp) if resp.ok => {
+                                client = None;
+                                auto_reconnect_until =
+                                    Some(Instant::now() + Duration::from_secs(30));
+                                last_reconnect_try = Instant::now();
+                                if let Ok(mut st) = state.lock() {
+                                    st.connected = false;
+                                    st.ota_notice = Some(resp.message);
+                                    st.busy_note =
+                                        "MCUboot swapping firmware & rebooting...".to_string();
+                                    st.last_error = None;
+                                }
+                            }
+                            Ok(resp) => {
+                                set_error(&state, Some(resp.message));
+                                set_busy(&state, "");
+                            }
+                            Err(e) => {
+                                set_error(&state, Some(e));
+                                set_busy(&state, "");
+                            }
+                        }
+                    }
+                }
+                UiCommand::OtaStreamFile(file_path) => {
+                    if let Some(c) = client.as_mut() {
+                        match std::fs::read(&file_path) {
+                            Err(e) => {
+                                set_error(&state, Some(format!("Cannot read {file_path}: {e}")));
+                            }
+                            Ok(data) if data.len() < 64 => {
+                                set_error(
+                                    &state,
+                                    Some(format!("File too small ({} B)", data.len())),
+                                );
+                            }
+                            Ok(data) => {
+                                let magic =
+                                    u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                                if magic != 0x96f3_b83d {
+                                    set_error(
+                                        &state,
+                                        Some(format!(
+                                            "Not a signed MCUboot image (magic=0x{magic:08x}; expected zephyr.signed.bin)"
+                                        )),
+                                    );
+                                } else {
+                                    let total = data.len() as u32;
+                                    set_busy(
+                                        &state,
+                                        &format!("Streaming {} KB to slot1...", total / 1024),
+                                    );
+                                    if let Ok(mut st) = state.lock() {
+                                        st.ota_progress = Some((0, total));
+                                        st.ota_notice = None;
+                                        st.last_error = None;
+                                    }
+                                    let mut ok = true;
+                                    match c.ota_begin(total) {
+                                        Ok(r) if r.ok => {}
+                                        Ok(r) => {
+                                            set_error(&state, Some(r.message));
+                                            ok = false;
+                                        }
+                                        Err(e) => {
+                                            set_error(&state, Some(e));
+                                            ok = false;
+                                        }
+                                    }
+                                    const CHUNK: usize = 256;
+                                    let mut offset: usize = 0;
+                                    while ok && offset < data.len() {
+                                        let end = (offset + CHUNK).min(data.len());
+                                        match c.ota_write_chunk(offset as u32, &data[offset..end]) {
+                                            Ok(r) if r.ok => {
+                                                offset = end;
+                                                if offset % 4096 == 0 || offset == data.len() {
+                                                    if let Ok(mut st) = state.lock() {
+                                                        st.ota_progress =
+                                                            Some((offset as u32, total));
+                                                    }
+                                                }
+                                            }
+                                            Ok(r) => {
+                                                let _ = c.ota_abort();
+                                                set_error(&state, Some(r.message));
+                                                ok = false;
+                                            }
+                                            Err(e) => {
+                                                let _ = c.ota_abort();
+                                                set_error(&state, Some(e));
+                                                ok = false;
+                                            }
+                                        }
+                                    }
+                                    if ok {
+                                        match c.ota_finish(true) {
+                                            Ok(r) if r.ok => {
+                                                client = None;
+                                                auto_reconnect_until =
+                                                    Some(Instant::now() + Duration::from_secs(30));
+                                                last_reconnect_try = Instant::now();
+                                                if let Ok(mut st) = state.lock() {
+                                                    st.connected = false;
+                                                    st.ota_progress = None;
+                                                    st.ota_notice = Some(r.message);
+                                                    st.busy_note =
+                                                        "MCUboot swapping firmware & rebooting..."
+                                                            .to_string();
+                                                    st.last_error = None;
+                                                }
+                                            }
+                                            Ok(r) => {
+                                                set_error(&state, Some(r.message));
+                                                set_busy(&state, "");
+                                            }
+                                            Err(e) => {
+                                                set_error(&state, Some(e));
+                                                set_busy(&state, "");
+                                            }
+                                        }
+                                    } else {
+                                        if let Ok(mut st) = state.lock() {
+                                            st.ota_progress = None;
+                                        }
+                                        set_busy(&state, "");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 UiCommand::RebootToBootloader => {
                     if let Some(c) = client.as_mut() {
                         let _ = c.reboot_to_bootloader();
@@ -727,6 +868,7 @@ fn connect_client(
                 Ok(status) => {
                     let in_usb_drive = status.usb_drive_mode;
                     let storage = c.get_storage_info().ok();
+                    let ota = c.get_ota_info().ok();
                     let channels = if in_usb_drive {
                         None
                     } else {
@@ -747,6 +889,8 @@ fn connect_client(
                         st.active_port = c.port_name().to_string();
                         st.status = Some(status);
                         st.storage = storage;
+                        st.ota = ota;
+                        st.ota_progress = None;
                         if let Some(r) = channels {
                             record_channel_report(&mut st, r);
                         }

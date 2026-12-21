@@ -127,8 +127,8 @@ export PW_ROOT="${PW_ROOT:-${WORKSPACE_DIR}/modules/lib/pigweed}"
 cd "${WORKSPACE_DIR}"
 
 if (( DO_BUILD )); then
-  echo "==> Building firmware (${BUILD_DIR}, pristine=${PRISTINE})..."
-  west build -d "${BUILD_DIR}" -p "${PRISTINE}" app
+  echo "==> Building firmware with MCUboot sysbuild (${BUILD_DIR}, pristine=${PRISTINE})..."
+  west build --sysbuild -b tdongle_s3/esp32s3/procpu -d "${BUILD_DIR}" -p "${PRISTINE}" app
 fi
 
 if (( DO_FLASH )); then

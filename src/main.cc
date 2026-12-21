@@ -19,6 +19,7 @@
 #include "ble_scanner.h"
 #include "distance_estimator.h"
 #include "dongle_state.h"
+#include "ota_updater.h"
 #include "pet_view.h"
 #include "pw_chrono/system_clock.h"
 #include "pw_log/log.h"
@@ -933,6 +934,13 @@ int main() {
   tdongle::InitWifiAnalyzer();
   tdongle::InitBleScanner();
   tdongle::InitSdStorage(state);
+  // Auto-apply /SD:/update.bin if present on boot (reboots into MCUboot swap).
+  if (tdongle::CheckAndApplyBootSdUpdate(screen)) {
+    while (true) {
+      k_msleep(100);
+    }
+  }
+  tdongle::InitOtaUpdater();
   tdongle::StartRpcServer(state, screen);
 
   PW_LOG_INFO("T-Dongle S3 booting");

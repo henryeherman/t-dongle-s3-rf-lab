@@ -89,6 +89,12 @@ int ReadSdFile(
     std::string_view rel_path,
     const std::function<bool(uint32_t, const uint8_t*, size_t, bool)>& cb);
 
+// Writes a chunk to a file under /SD: (creating parent dirs; offset == 0 truncates).
+SdActionResult WriteSdFileChunk(std::string_view rel_path,
+                                uint32_t offset,
+                                const uint8_t* data,
+                                size_t len);
+
 // Deletes a file under /SD: (refuses empty path or directory traversal).
 SdActionResult DeleteSdFile(std::string_view rel_path);
 

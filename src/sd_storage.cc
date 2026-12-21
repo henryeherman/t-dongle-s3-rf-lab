@@ -910,6 +910,94 @@ int ReadSdFile(
   return err;
 }
 
+SdActionResult WriteSdFileChunk(std::string_view rel_path,
+                                uint32_t offset,
+                                const uint8_t* data,
+                                size_t len) {
+  SdActionResult res{};
+  if (rel_path.empty() || rel_path == "." || rel_path == "/") {
+    std::snprintf(res.message, sizeof(res.message), "Refusing empty path");
+    return res;
+  }
+  char full_path[96];
+  if (!BuildSafePath(rel_path, full_path, sizeof(full_path))) {
+    std::snprintf(res.message, sizeof(res.message), "Invalid path");
+    return res;
+  }
+
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  if (!g_status.mounted && !MountLocked()) {
+    std::snprintf(res.message, sizeof(res.message), "SD card not mounted");
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  static fs_file_t s_up_file;
+  static bool s_up_open = false;
+  static char s_up_path[96] = {};
+  alignas(4) static uint8_t s_dma_buf[256];
+
+  if (offset == 0) {
+    if (s_up_open) {
+      fs_close(&s_up_file);
+      s_up_open = false;
+    }
+    // Ensure any intermediate parent directories exist when creating a file.
+    char dir_path[96];
+    std::strncpy(dir_path, full_path, sizeof(dir_path) - 1);
+    dir_path[sizeof(dir_path) - 1] = '\0';
+    for (char* p = dir_path + std::strlen(kMountPoint) + 1; *p != '\0'; ++p) {
+      if (*p == '/') {
+        *p = '\0';
+        (void)fs_mkdir(dir_path);
+        *p = '/';
+      }
+    }
+    (void)fs_unlink(full_path);
+
+    fs_file_t_init(&s_up_file);
+    const int rc = fs_open(&s_up_file, full_path, FS_O_CREATE | FS_O_WRITE);
+    if (rc != 0) {
+      std::snprintf(res.message, sizeof(res.message), "Open failed (%d)", rc);
+      k_mutex_unlock(&g_sd_mutex);
+      return res;
+    }
+    std::strncpy(s_up_path, full_path, sizeof(s_up_path) - 1);
+    s_up_path[sizeof(s_up_path) - 1] = '\0';
+    s_up_open = true;
+  } else if (!s_up_open || std::strcmp(s_up_path, full_path) != 0) {
+    std::snprintf(res.message, sizeof(res.message), "No active upload for path");
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  if (len > 0) {
+    const size_t nbytes = std::min<size_t>(len, sizeof(s_dma_buf));
+    std::memcpy(s_dma_buf, data, nbytes);
+    const ssize_t n = fs_write(&s_up_file, s_dma_buf, nbytes);
+    if (n != static_cast<ssize_t>(nbytes)) {
+      fs_close(&s_up_file);
+      s_up_open = false;
+      std::snprintf(res.message, sizeof(res.message), "Write failed (%d)", int(n));
+      k_mutex_unlock(&g_sd_mutex);
+      return res;
+    }
+  }
+
+  // Final chunk (< 256 bytes, including a 0-byte EOF marker) closes the file.
+  if (len < sizeof(s_dma_buf)) {
+    fs_close(&s_up_file);
+    s_up_open = false;
+    RefreshCapacityLocked();
+  }
+
+  res.ok = true;
+  std::snprintf(res.message, sizeof(res.message), "Wrote %u B @ %u",
+                unsigned(len), unsigned(offset));
+  k_mutex_unlock(&g_sd_mutex);
+  return res;
+}
+
 SdActionResult DeleteSdFile(std::string_view rel_path) {
   SdActionResult res{};
   if (rel_path.empty() || rel_path == "." || rel_path == "/") {
