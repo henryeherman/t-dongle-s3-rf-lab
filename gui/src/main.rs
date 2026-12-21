@@ -3,6 +3,7 @@ mod hdlc;
 mod proto;
 mod rpc_client;
 mod sdr_view;
+mod tutor_overlay;
 mod views;
 mod worker;
 
@@ -18,6 +19,7 @@ use crate::ctl_rpc::{send_ctl_command, spawn_ctl_server, DEFAULT_CTL_SOCKET};
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, RpcClient, DEFAULT_BAUD};
 use crate::sdr_view::{draw_sdr_view, SdrUiState};
+use crate::tutor_overlay::{draw_tutor_overlay, UiRegions};
 use crate::views::{draw_hd_view, ViewUiState};
 use crate::worker::{DeviceMode, UiCommand, WorkerHandle};
 
@@ -54,6 +56,7 @@ struct DongleApp {
 
     view_ui: ViewUiState,
     sdr_ui: SdrUiState,
+    ui_regions: UiRegions,
 }
 
 impl DongleApp {
@@ -97,6 +100,7 @@ impl DongleApp {
             shell_input: String::new(),
             view_ui: ViewUiState::default(),
             sdr_ui: SdrUiState::default(),
+            ui_regions: UiRegions::default(),
         }
     }
 
@@ -134,6 +138,7 @@ impl eframe::App for DongleApp {
         // Keep animated radar, pet bounce, and live telemetry smooth (~20-60 FPS).
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
         let time_s = self.start_time.elapsed().as_secs_f64();
+        self.ui_regions.begin_frame(ctx.screen_rect());
 
         // Snapshot shared state from the background RPC worker thread.
         let (
@@ -226,7 +231,7 @@ impl eframe::App for DongleApp {
         // -------------------------------------------------------------------
         // Top Panel: Connection bar + View Switcher
         // -------------------------------------------------------------------
-        egui::TopBottomPanel::top("top_bar")
+        let top_resp = egui::TopBottomPanel::top("top_bar")
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(18, 24, 34))
@@ -327,7 +332,7 @@ impl eframe::App for DongleApp {
                 });
 
                 ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
+                let tabs_resp = ui.horizontal_wrapped(|ui| {
                     for v in DisplayView::ALL_ORDERED {
                         let selected = self.active_view == v;
                         if ui.selectable_label(selected, v.label()).clicked() {
@@ -341,6 +346,7 @@ impl eframe::App for DongleApp {
                             "Automatically switch the HD view when you press BOOT on the dongle",
                         );
                 });
+                self.ui_regions.register("view_tabs", tabs_resp.response.rect);
 
                 if let Some(err) = &last_error {
                     ui.add_space(4.0);
@@ -351,11 +357,12 @@ impl eframe::App for DongleApp {
                     );
                 }
             });
+        self.ui_regions.register("top_bar", top_resp.response.rect);
 
         // -------------------------------------------------------------------
         // Left Sidebar: Live Hardware LCD Mirror + Dongle Controls
         // -------------------------------------------------------------------
-        egui::SidePanel::left("controls_sidebar")
+        let side_resp = egui::SidePanel::left("controls_sidebar")
             .exact_width(356.0)
             .frame(
                 egui::Frame::new()
@@ -379,7 +386,7 @@ impl eframe::App for DongleApp {
                         });
                     });
                     ui.add_space(4.0);
-                    egui::Frame::new()
+                    let lcd_resp = egui::Frame::new()
                         .fill(Color32::from_rgb(6, 9, 14))
                         .stroke(Stroke::new(2.0_f32, Color32::from_rgb(51, 65, 85)))
                         .corner_radius(CornerRadius::same(8))
@@ -403,6 +410,7 @@ impl eframe::App for DongleApp {
                                 );
                             }
                         });
+                    self.ui_regions.register("lcd_mirror", lcd_resp.response.rect);
                     ui.horizontal(|ui| {
                         if let Some(ref fb) = lcd_snapshot {
                             ui.weak(format!("{} ms/frame", fb.capture_ms));
@@ -586,7 +594,7 @@ impl eframe::App for DongleApp {
                             }
                         }
                         ui.add_space(4.0);
-                        ui.add_enabled_ui(connected && device_mode == DeviceMode::RfLab, |ui| {
+                        let modes_resp = ui.add_enabled_ui(connected && device_mode == DeviceMode::RfLab, |ui| {
                             if ui
                                 .button(
                                     RichText::new("📡 Switch to SDR Spectrum Mode")
@@ -615,6 +623,7 @@ impl eframe::App for DongleApp {
                                 self.worker.send(UiCommand::EnterUsbDriveMode);
                             }
                         });
+                        self.ui_regions.register("mode_buttons", modes_resp.response.rect);
                     }
                     if let Some(ref note) = sd_notice {
                         ui.add_space(2.0);
@@ -732,11 +741,12 @@ impl eframe::App for DongleApp {
                     });
                 });
             });
+        self.ui_regions.register("sidebar", side_resp.response.rect);
 
         // -------------------------------------------------------------------
         // Bottom Panel: Zephyr Shell & Live HDLC Device Logs Drawer
         // -------------------------------------------------------------------
-        egui::TopBottomPanel::bottom("bottom_drawer")
+        let drawer_resp = egui::TopBottomPanel::bottom("bottom_drawer")
             .resizable(true)
             .default_height(170.0)
             .frame(
@@ -878,9 +888,15 @@ impl eframe::App for DongleApp {
                         return;
                     }
                     if connected && device_mode == DeviceMode::Sdr {
-                        draw_sdr_view(ui, &sdr_snapshot, &mut self.sdr_ui, &|cmd| {
-                            self.worker.send(cmd);
-                        });
+                        draw_sdr_view(
+                            ui,
+                            &sdr_snapshot,
+                            &mut self.sdr_ui,
+                            &mut self.ui_regions,
+                            &|cmd| {
+                                self.worker.send(cmd);
+                            },
+                        );
                         return;
                     }
                     let jump = {
@@ -900,6 +916,35 @@ impl eframe::App for DongleApp {
                     }
                 });
             });
+        self.ui_regions.register("drawer", drawer_resp.response.rect);
+        self.ui_regions.register("canvas", ctx.available_rect());
+
+        // Publish available region names & render agent-led spotlight + tutor card on top.
+        let tutor_snap = {
+            let mut st = self.worker.state.lock().unwrap();
+            let mut names: Vec<String> = self
+                .ui_regions
+                .named
+                .keys()
+                .map(|k| (*k).to_string())
+                .collect();
+            names.sort();
+            st.ui_region_names = names;
+            st.tutor.clone()
+        };
+        let (acked, dismissed) = draw_tutor_overlay(ctx, &self.ui_regions, &tutor_snap, time_s);
+        if acked || dismissed {
+            if let Ok(mut st) = self.worker.state.lock() {
+                if dismissed {
+                    st.tutor.card = None;
+                    st.tutor.highlight = None;
+                } else if acked {
+                    if let Some(ref mut c) = st.tutor.card {
+                        c.acked = true;
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::proto::DisplayView;
+use crate::tutor_overlay::{HighlightOverlay, HighlightTarget};
 use crate::worker::{DeviceMode, SharedState, UiCommand, WorkerHandle};
 
 pub const DEFAULT_CTL_SOCKET: &str = "/tmp/tdongle-studio.sock";
@@ -53,8 +54,13 @@ fn format_status_json(st: &SharedState) -> String {
         ),
         None => (0, "unknown", false, "", false),
     };
+    let (tutor_active, tutor_acked, tutor_seq) = match st.tutor.card.as_ref() {
+        Some(c) => (true, c.acked, c.seq),
+        None => (false, false, st.tutor.next_seq),
+    };
+    let highlight_active = st.tutor.highlight.is_some();
     format!(
-        "{{\"ok\":true,\"connected\":{},\"device_mode\":{},\"active_port\":{},\"busy_note\":{},\"last_error\":{},\"sd_notice\":{},\"ota_notice\":{},\"uptime_ms\":{},\"view\":{},\"usb_drive_mode\":{},\"sd_mounted\":{},\"ipv4\":{},\"sdr\":{{\"seq\":{},\"fps\":{:.1},\"rx_gain\":{},\"lcd_mode\":{},\"peak_freq_mhz\":{},\"peak_dbm\":{},\"floor_dbm\":{},\"paused\":{}}},\"studio_events_count\":{},\"device_logs_count\":{}}}",
+        "{{\"ok\":true,\"connected\":{},\"device_mode\":{},\"active_port\":{},\"busy_note\":{},\"last_error\":{},\"sd_notice\":{},\"ota_notice\":{},\"uptime_ms\":{},\"view\":{},\"usb_drive_mode\":{},\"sd_mounted\":{},\"ipv4\":{},\"sdr\":{{\"seq\":{},\"fps\":{:.1},\"rx_gain\":{},\"lcd_mode\":{},\"peak_freq_mhz\":{},\"peak_dbm\":{},\"floor_dbm\":{},\"paused\":{}}},\"tutor\":{{\"highlight_active\":{},\"card_active\":{},\"acked\":{},\"seq\":{}}},\"studio_events_count\":{},\"device_logs_count\":{}}}",
         st.connected,
         json_escape(mode),
         json_escape(&st.active_port),
@@ -75,6 +81,10 @@ fn format_status_json(st: &SharedState) -> String {
         st.sdr.peak_dbm,
         st.sdr.floor_dbm,
         st.sdr.paused,
+        highlight_active,
+        tutor_active,
+        tutor_acked,
+        tutor_seq,
         st.studio_events.len(),
         st.logs.len(),
     )
@@ -216,6 +226,126 @@ fn handle_command(
                 format!("{{\"ok\":true,\"action\":\"shell\",\"cmd\":{}}}", json_escape(rest))
             }
         }
+        "highlight" => {
+            let rest = trimmed.strip_prefix("highlight").unwrap_or("").trim();
+            let mut it = rest.splitn(2, char::is_whitespace);
+            let target = it.next().unwrap_or("").trim();
+            let label = it.next().unwrap_or("").trim().to_string();
+            if target.is_empty() {
+                "{\"ok\":false,\"error\":\"usage: highlight <region_name> [label]\"}".to_string()
+            } else {
+                if let Ok(mut st) = state.lock() {
+                    st.tutor.highlight = Some(HighlightOverlay {
+                        target: HighlightTarget::Named(target.to_string()),
+                        label: label.clone(),
+                        color: [250, 204, 21],
+                    });
+                }
+                format!(
+                    "{{\"ok\":true,\"action\":\"highlight\",\"target\":{},\"label\":{}}}",
+                    json_escape(target),
+                    json_escape(&label)
+                )
+            }
+        }
+        "highlight-rect" => {
+            let rest = trimmed.strip_prefix("highlight-rect").unwrap_or("").trim();
+            let tokens: Vec<&str> = rest.splitn(5, char::is_whitespace).collect();
+            if tokens.len() < 4 {
+                "{\"ok\":false,\"error\":\"usage: highlight-rect <x> <y> <w> <h> [label] (normalized 0..1)\"}".to_string()
+            } else if let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+                tokens[0].parse::<f32>(),
+                tokens[1].parse::<f32>(),
+                tokens[2].parse::<f32>(),
+                tokens[3].parse::<f32>(),
+            ) {
+                let label = tokens.get(4).copied().unwrap_or("").trim().to_string();
+                if let Ok(mut st) = state.lock() {
+                    st.tutor.highlight = Some(HighlightOverlay {
+                        target: HighlightTarget::NormalizedRect { x, y, w, h },
+                        label: label.clone(),
+                        color: [56, 189, 248],
+                    });
+                }
+                format!(
+                    "{{\"ok\":true,\"action\":\"highlight-rect\",\"rect\":[{x},{y},{w},{h}],\"label\":{}}}",
+                    json_escape(&label)
+                )
+            } else {
+                "{\"ok\":false,\"error\":\"invalid float coordinates\"}".to_string()
+            }
+        }
+        "highlight-freq" => {
+            let rest = trimmed.strip_prefix("highlight-freq").unwrap_or("").trim();
+            let tokens: Vec<&str> = rest.splitn(3, char::is_whitespace).collect();
+            if tokens.len() < 2 {
+                "{\"ok\":false,\"error\":\"usage: highlight-freq <start_mhz> <end_mhz> [label]\"}".to_string()
+            } else if let (Ok(start_mhz), Ok(end_mhz)) =
+                (tokens[0].parse::<f32>(), tokens[1].parse::<f32>())
+            {
+                let label = tokens.get(2).copied().unwrap_or("").trim().to_string();
+                if let Ok(mut st) = state.lock() {
+                    st.tutor.highlight = Some(HighlightOverlay {
+                        target: HighlightTarget::SdrFreqBand { start_mhz, end_mhz },
+                        label: label.clone(),
+                        color: [192, 132, 252],
+                    });
+                }
+                format!(
+                    "{{\"ok\":true,\"action\":\"highlight-freq\",\"band\":[{start_mhz},{end_mhz}],\"label\":{}}}",
+                    json_escape(&label)
+                )
+            } else {
+                "{\"ok\":false,\"error\":\"invalid MHz values\"}".to_string()
+            }
+        }
+        "highlight-clear" => {
+            if let Ok(mut st) = state.lock() {
+                st.tutor.highlight = None;
+            }
+            "{\"ok\":true,\"action\":\"highlight-clear\"}".to_string()
+        }
+        "tutor" => {
+            // Format: tutor <badge> | <title> | <body>  (or: tutor <title> | <body>)
+            let rest = trimmed.strip_prefix("tutor").unwrap_or("").trim();
+            let segs: Vec<&str> = rest.split('|').map(|s| s.trim()).collect();
+            let (badge, title, body) = match segs.as_slice() {
+                [b, t, body, ..] => ((*b).to_string(), (*t).to_string(), (*body).to_string()),
+                [t, body] => ("AGENT GUIDE".to_string(), (*t).to_string(), (*body).to_string()),
+                [body] if !body.is_empty() => (
+                    "AGENT GUIDE".to_string(),
+                    "Guided Tip".to_string(),
+                    (*body).to_string(),
+                ),
+                _ => {
+                    return "{\"ok\":false,\"error\":\"usage: tutor <badge> | <title> | <body>\"}"
+                        .to_string();
+                }
+            };
+            let seq = if let Ok(mut st) = state.lock() {
+                st.tutor.show_card(badge.clone(), title.clone(), body.clone());
+                st.tutor.next_seq
+            } else {
+                0
+            };
+            format!(
+                "{{\"ok\":true,\"action\":\"tutor\",\"seq\":{seq},\"badge\":{},\"title\":{}}}",
+                json_escape(&badge),
+                json_escape(&title)
+            )
+        }
+        "tutor-clear" => {
+            if let Ok(mut st) = state.lock() {
+                st.tutor.card = None;
+                st.tutor.highlight = None;
+            }
+            "{\"ok\":true,\"action\":\"tutor-clear\"}".to_string()
+        }
+        "regions" => {
+            let st = state.lock().unwrap();
+            let names: Vec<String> = st.ui_region_names.iter().map(|s| json_escape(s)).collect();
+            format!("{{\"ok\":true,\"regions\":[{}]}}", names.join(","))
+        }
         "quit" => {
             worker.send(UiCommand::Disconnect);
             if let Ok(mut q) = quit_flag.lock() {
@@ -224,7 +354,7 @@ fn handle_command(
             "{\"ok\":true,\"action\":\"quit\"}".to_string()
         }
         "help" => {
-            "{\"ok\":true,\"commands\":[\"status\",\"logs [N]\",\"connect [port]\",\"disconnect\",\"enter-sdr\",\"exit-sdr\",\"enter-usb\",\"exit-usb\",\"view <name>\",\"sdr-gain <+|->\",\"sdr-mode\",\"sdr-reset-peaks\",\"sdr-pause\",\"sdr-resume\",\"scan-wifi\",\"scan-ble\",\"shell <cmd>\",\"quit\"]}".to_string()
+            "{\"ok\":true,\"commands\":[\"status\",\"logs [N]\",\"regions\",\"connect [port]\",\"disconnect\",\"enter-sdr\",\"exit-sdr\",\"enter-usb\",\"exit-usb\",\"view <name>\",\"sdr-gain <+|->\",\"sdr-mode\",\"sdr-reset-peaks\",\"sdr-pause\",\"sdr-resume\",\"scan-wifi\",\"scan-ble\",\"shell <cmd>\",\"highlight <region> [label]\",\"highlight-rect <x> <y> <w> <h> [label]\",\"highlight-freq <f0> <f1> [label]\",\"highlight-clear\",\"tutor <badge> | <title> | <body>\",\"tutor-clear\",\"quit\"]}".to_string()
         }
         other => format!(
             "{{\"ok\":false,\"error\":{}}}",

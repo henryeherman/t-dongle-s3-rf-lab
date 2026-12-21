@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, list_candidate_ports, RpcClient, DEFAULT_BAUD};
 use crate::sdr_view::{SdrState, MAX_SDR_WF_ROWS, SDR_NUM_BINS};
+use crate::tutor_overlay::TutorOverlayState;
 
 pub const MAX_WATERFALL_ROWS: usize = 120;
 pub const MAX_RSSI_HISTORY: usize = 120;
@@ -65,6 +66,10 @@ pub struct SharedState {
     pub logs: VecDeque<String>,
     /// Internal Studio worker/mode-switch trace events (for CLI/agent debugging).
     pub studio_events: VecDeque<String>,
+    /// Agent-led spotlight highlight box and interactive Tutor / Guided Lab card.
+    pub tutor: TutorOverlayState,
+    /// Snapshot of currently visible named UI regions for `--ctl regions`.
+    pub ui_region_names: Vec<String>,
 }
 
 pub enum UiCommand {

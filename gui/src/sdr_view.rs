@@ -7,6 +7,7 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Vec2,
 };
 
+use crate::tutor_overlay::UiRegions;
 use crate::worker::UiCommand;
 
 pub const SDR_NUM_BINS: usize = 80;
@@ -184,10 +185,11 @@ pub fn draw_sdr_view(
     ui: &mut egui::Ui,
     sdr: &SdrState,
     sdr_ui: &mut SdrUiState,
+    regions: &mut UiRegions,
     send_cmd: &impl Fn(UiCommand),
 ) {
     // 1. Top Control & Telemetry Strip
-    egui::Frame::NONE
+    let ctl_resp = egui::Frame::NONE
         .fill(Color32::from_rgb(18, 25, 38))
         .corner_radius(CornerRadius::same(8))
         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(38, 52, 74)))
@@ -293,6 +295,8 @@ pub fn draw_sdr_view(
                 ui.checkbox(&mut sdr_ui.show_peak_hold, "Peak Hold");
             });
         });
+    regions.register("sdr_controls", ctl_resp.response.rect);
+    regions.sdr_start_mhz = sdr.start_mhz;
 
     ui.add_space(8.0);
 
@@ -322,6 +326,8 @@ pub fn draw_sdr_view(
         Pos2::new(spec_rect.min.x + pad_left, spec_rect.min.y + 18.0),
         Pos2::new(spec_rect.max.x - pad_right, spec_rect.max.y - 24.0),
     );
+    regions.register("spectrum", spec_rect);
+    regions.sdr_spec_plot = Some(plot);
 
     let freq_to_x = |f_mhz: f32| -> f32 {
         let t = (f_mhz - sdr.start_mhz as f32) / (SDR_NUM_BINS as f32 - 1.0);
@@ -479,6 +485,8 @@ pub fn draw_sdr_view(
         Pos2::new(wf_rect.min.x + pad_left, wf_rect.min.y + 10.0),
         Pos2::new(wf_rect.max.x - pad_right, wf_rect.max.y - 20.0),
     );
+    regions.register("waterfall", wf_rect);
+    regions.sdr_wf_plot = Some(wf_plot);
 
     if let Some(pos) = wf_resp.hover_pos() {
         if wf_plot.contains(pos) {
