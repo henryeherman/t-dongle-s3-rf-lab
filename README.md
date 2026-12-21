@@ -5,7 +5,7 @@ BOOT button, Wi-Fi, microSD slot inside the USB-A plug). This directory is the
 west manifest repo; the workspace root is its parent.
 
 > **New to RF or this tool?** Start with our beginner-friendly learning guides:
-> - **[Interactive RF & Wireless PHY Lab Webpage](docs/index.html)** — Open directly in any browser (zero server needed!) or host live via GitHub Pages (**Settings → Pages → Deploy from branch `main` / `/docs`**) for live interactive 2.4 GHz spectrum, Wi-Fi QAM / BLE GFSK, and Distance Radar simulators + a saveable lab logbook!
+> - **[Interactive RF & Wireless PHY Lab Webpage](https://henryeherman.github.io/t-dongle-s3-rf-lab/)** *(source: [docs/index.html](docs/index.html))* — Live in any browser (or open locally with zero server!) for interactive 2.4 GHz spectrum, Wi-Fi QAM / BLE GFSK, and Distance Radar simulators + a saveable lab logbook!
 > - **[T-Dongle S3 RF Explorer's Guide](docs/EXPLORER_GUIDE.md)** — Illustrated Markdown guide to the dongle, Rust GUI, all 8 modes, and 5 quick missions.
 > - **[Intro to RF, Wi-Fi & Bluetooth Physical Layers (Hands-On Lab)](docs/RF_PHY_LAB.md)** — Illustrated Markdown deep-dive into 2.4 GHz spectrum, Wi-Fi OFDM vs. BLE GFSK, coexistence, multipath, and 6 interactive lab activities!
 
@@ -24,7 +24,7 @@ manifest repo (`west.yml` pins Zephyr `v4.5.1`, allowlisted modules including
 
 ```bash
 mkdir -p ~/src/t-dongle && cd ~/src/t-dongle
-git clone <repo-url> app
+git clone https://github.com/henryeherman/t-dongle-s3-rf-lab.git app
 
 # Installs .venv + protoc shim, runs west init/update + hal_espressif blobs,
 # and installs Zephyr SDK 1.0.0 minimal + xtensa-espressif_esp32s3_zephyr-elf.
@@ -39,7 +39,7 @@ git clone <repo-url> app
 
 ```bash
 mkdir -p ~/src/t-dongle && cd ~/src/t-dongle
-git clone <repo-url> app
+git clone https://github.com/henryeherman/t-dongle-s3-rf-lab.git app
 
 # 1. Bootstrap west workspace + Espressif blobs inside Docker:
 ./app/tools/docker-build.sh --init
