@@ -1,3 +1,4 @@
+mod ctl_rpc;
 mod hdlc;
 mod proto;
 mod rpc_client;
@@ -5,13 +6,15 @@ mod sdr_view;
 mod views;
 mod worker;
 
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Color32, ColorImage, CornerRadius, FontId, RichText, Stroke, TextureHandle,
     TextureOptions, Vec2,
 };
 
+use crate::ctl_rpc::{send_ctl_command, spawn_ctl_server, DEFAULT_CTL_SOCKET};
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, RpcClient, DEFAULT_BAUD};
 use crate::sdr_view::{draw_sdr_view, SdrUiState};
@@ -27,6 +30,7 @@ enum DrawerTab {
 
 struct DongleApp {
     worker: WorkerHandle,
+    quit_flag: Arc<Mutex<bool>>,
     start_time: Instant,
 
     selected_port: String,
@@ -53,7 +57,11 @@ struct DongleApp {
 }
 
 impl DongleApp {
-    fn new(cc: &eframe::CreationContext<'_>, initial_port: Option<String>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_port: Option<String>,
+        ctl_sock: String,
+    ) -> Self {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(13, 17, 23);
         visuals.window_fill = Color32::from_rgb(18, 24, 34);
@@ -65,9 +73,12 @@ impl DongleApp {
             .or_else(detect_espressif_port)
             .unwrap_or_default();
         let worker = WorkerHandle::spawn(initial_port);
+        let quit_flag = Arc::new(Mutex::new(false));
+        spawn_ctl_server(ctl_sock, worker.clone(), Arc::clone(&quit_flag));
 
         Self {
             worker,
+            quit_flag,
             start_time: Instant::now(),
             selected_port,
             active_view: DisplayView::Pet,
@@ -116,6 +127,10 @@ impl DongleApp {
 
 impl eframe::App for DongleApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.quit_flag.lock().map(|q| *q).unwrap_or(false) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         // Keep animated radar, pet bounce, and live telemetry smooth (~20-60 FPS).
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
         let time_s = self.start_time.elapsed().as_secs_f64();
@@ -943,16 +958,49 @@ fn run_probe(port_opt: Option<String>) -> Result<(), String> {
 fn main() -> eframe::Result<()> {
     let mut port: Option<String> = None;
     let mut probe = false;
+    let mut headless = false;
+    let mut ctl_sock = DEFAULT_CTL_SOCKET.to_string();
+    let mut ctl_cmd: Option<Vec<String>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--probe" => probe = true,
+            "--headless" => headless = true,
+            "--ctl-sock" => {
+                if let Some(s) = args.next() {
+                    ctl_sock = s;
+                }
+            }
+            "--ctl" => {
+                ctl_cmd = Some(args.collect());
+                break;
+            }
             "-p" | "--port" => port = args.next(),
             "-h" | "--help" => {
-                println!("Usage: tdongle-gui [--port /dev/ttyACM*] [--probe]");
+                println!(
+                    "Usage: tdongle-gui [--port /dev/ttyACM*] [--probe] [--headless] [--ctl-sock PATH] [--ctl <cmd> ...]"
+                );
                 return Ok(());
             }
             _ => {}
+        }
+    }
+
+    if let Some(parts) = ctl_cmd {
+        let line = if parts.is_empty() {
+            "help".to_string()
+        } else {
+            parts.join(" ")
+        };
+        match send_ctl_command(&ctl_sock, &line) {
+            Ok(resp) => {
+                println!("{resp}");
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
         }
     }
 
@@ -960,6 +1008,17 @@ fn main() -> eframe::Result<()> {
         if let Err(e) = run_probe(port) {
             eprintln!("Probe failed: {e}");
             std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if headless {
+        let worker = WorkerHandle::spawn(port);
+        let quit_flag = Arc::new(Mutex::new(false));
+        spawn_ctl_server(ctl_sock.clone(), worker, Arc::clone(&quit_flag));
+        println!("T-Dongle S3 Studio headless daemon listening on {ctl_sock}");
+        while !quit_flag.lock().map(|q| *q).unwrap_or(true) {
+            std::thread::sleep(Duration::from_millis(50));
         }
         return Ok(());
     }
@@ -975,6 +1034,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "T-Dongle S3 Studio",
         options,
-        Box::new(move |cc| Ok(Box::new(DongleApp::new(cc, port)))),
+        Box::new(move |cc| Ok(Box::new(DongleApp::new(cc, port, ctl_sock)))),
     )
 }

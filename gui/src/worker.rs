@@ -63,6 +63,8 @@ pub struct SharedState {
     pub lcd_frame: Option<FrameBuffer>,
     pub shell_history: Vec<String>,
     pub logs: VecDeque<String>,
+    /// Internal Studio worker/mode-switch trace events (for CLI/agent debugging).
+    pub studio_events: VecDeque<String>,
 }
 
 pub enum UiCommand {
@@ -118,6 +120,7 @@ pub enum UiCommand {
     RebootToBootloader,
 }
 
+#[derive(Clone)]
 pub struct WorkerHandle {
     pub state: Arc<Mutex<SharedState>>,
     tx: Sender<UiCommand>,
@@ -162,7 +165,23 @@ fn set_busy(state: &Arc<Mutex<SharedState>>, msg: &str) {
 
 fn set_error(state: &Arc<Mutex<SharedState>>, err: Option<String>) {
     if let Ok(mut st) = state.lock() {
+        if let Some(ref msg) = err {
+            push_studio_event_locked(&mut st, &format!("ERR: {msg}"));
+        }
         st.last_error = err;
+    }
+}
+
+fn push_studio_event_locked(st: &mut SharedState, msg: &str) {
+    st.studio_events.push_back(msg.to_string());
+    while st.studio_events.len() > MAX_LOG_LINES {
+        st.studio_events.pop_front();
+    }
+}
+
+fn log_event(state: &Arc<Mutex<SharedState>>, msg: &str) {
+    if let Ok(mut st) = state.lock() {
+        push_studio_event_locked(&mut st, msg);
     }
 }
 
@@ -575,15 +594,18 @@ fn worker_loop(
                     }
                 }
                 UiCommand::EnterSdrMode => {
+                    log_event(&state, "EnterSdrMode requested");
                     if let Some(c) = client.as_mut() {
                         set_busy(&state, "Flashing /SD:/apps/sdr.bin to MCUboot slot1...");
                         match c.apply_sd_update("apps/sdr.bin") {
                             Ok(resp) if resp.ok => {
+                                log_event(&state, &format!("ApplySdUpdate(apps/sdr.bin) OK: {}", resp.message));
                                 client = None;
                                 auto_reconnect_until =
-                                    Some(Instant::now() + Duration::from_secs(35));
-                                // Give MCUboot a few seconds before probing so we don't fill RX FIFO mid-swap.
-                                last_reconnect_try = Instant::now() + Duration::from_secs(5);
+                                    Some(Instant::now() + Duration::from_secs(60));
+                                // MCUboot SWAP_USING_MOVE takes ~16-19s for 1 MB slot0; wait
+                                // until swap completes so we never write into USB mid-swap.
+                                last_reconnect_try = Instant::now() + Duration::from_secs(20);
                                 if let Ok(mut st) = state.lock() {
                                     st.connected = false;
                                     st.sdr = SdrState::default();
@@ -608,16 +630,23 @@ fn worker_loop(
                                 set_busy(&state, "");
                             }
                         }
+                    } else {
+                        log_event(&state, "EnterSdrMode ignored: not connected in RF Lab Mode");
                     }
                 }
                 UiCommand::ExitSdrMode => {
+                    log_event(&state, "ExitSdrMode requested (sending qRFLAB)");
                     if let Some(mut s) = sdr_session.take() {
-                        let _ = s.port.write_all(b"qr");
+                        let _ = s.port.write_all(b"q");
                         let _ = s.port.flush();
+                        thread::sleep(Duration::from_millis(120));
+                        let _ = s.port.write_all(b"RFLAB\n");
+                        let _ = s.port.flush();
+                        thread::sleep(Duration::from_millis(150));
                     }
-                    auto_reconnect_until = Some(Instant::now() + Duration::from_secs(45));
-                    // Wait for app-sdr to copy 1 MB rflab.bin to slot1 + MCUboot swap before probing.
-                    last_reconnect_try = Instant::now() + Duration::from_secs(12);
+                    auto_reconnect_until = Some(Instant::now() + Duration::from_secs(75));
+                    // app-sdr copies 1 MB rflab.bin (~11s) + MCUboot swap (~19s).
+                    last_reconnect_try = Instant::now() + Duration::from_secs(32);
                     if let Ok(mut st) = state.lock() {
                         st.connected = false;
                         st.busy_note =
@@ -1099,7 +1128,7 @@ fn try_connect_sdr(
     let _ = port.write_all(b"qp");
     let _ = port.flush();
 
-    let deadline = Instant::now() + Duration::from_millis(450);
+    let deadline = Instant::now() + Duration::from_millis(250);
     let mut probe_buf = Vec::new();
     let mut tmp = [0u8; 256];
     let mut detected = false;
@@ -1119,6 +1148,7 @@ fn try_connect_sdr(
     }
 
     if !detected {
+        let _ = port.clear(serialport::ClearBuffer::Output);
         return false;
     }
 
@@ -1156,9 +1186,24 @@ fn connect_any(
     }
 
     set_busy(state, &format!("Connecting to {port_name}..."));
-    // 1. Try RF Lab Mode (Pigweed HDLC RPC) first.
+    log_event(state, &format!("Probing {port_name} (SDR first, then RF Lab RPC)"));
+    // 1. Probe SDR Mode first (fast 250 ms 'qp' check — harmless to RF Lab's
+    //    HDLC decoder, and avoids sending Pigweed 'R' packets into SDR Mode).
+    if try_connect_sdr(state, sdr_session, port_name) {
+        log_event(state, &format!("Connected in SDR Mode on {port_name}"));
+        return;
+    }
+
+    // 2. Otherwise connect in RF Lab Mode (Pigweed HDLC RPC).
     if let Ok(mut c) = RpcClient::open(port_name, DEFAULT_BAUD) {
         if let Ok(status) = c.get_status() {
+            log_event(
+                state,
+                &format!(
+                    "Connected in RF Lab Mode on {port_name} (uptime={}ms, usb_drive={})",
+                    status.uptime_ms, status.usb_drive_mode
+                ),
+            );
             let in_usb_drive = status.usb_drive_mode;
             let storage = c.get_storage_info().ok();
             let ota = c.get_ota_info().ok();
@@ -1196,11 +1241,6 @@ fn connect_any(
             *client = Some(c);
             return;
         }
-    }
-
-    // 2. Fallback: probe for SDR Mode (app-sdr binary spectrum streaming).
-    if try_connect_sdr(state, sdr_session, port_name) {
-        return;
     }
 
     if let Ok(mut st) = state.lock() {
