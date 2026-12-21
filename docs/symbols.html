@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Interactive beginner-friendly guide to how radio waves and symbols become 1s and 0s: BLE GFSK frequency slicing, Wi-Fi I/Q QAM demodulation, Gray coding, OFDM FFT, and FEC." />
+  <title>T-Dongle S3 — From Waves &amp; Symbols to Bits (GFSK vs QAM/OFDM)</title>
+  <style>
+    :root {
+      --bg: #0b111b;
+      --panel: #131c2b;
+      --panel-2: #192438;
+      --border: #283650;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #4ade80;
+      --yellow: #facc15;
+      --orange: #fb923c;
+      --red: #f87171;
+      --purple: #c084fc;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    code {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.9em;
+      color: #7dd3fc;
+    }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(11, 17, 27, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .brand {
+      font-weight: 800;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--yellow);
+      box-shadow: 0 0 10px var(--yellow);
+      display: inline-block;
+    }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .container { max-width: 1120px; margin: 0 auto; padding: 24px 20px 80px; }
+    .hero {
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: linear-gradient(135deg, #131c2b 0%, #1d2238 55%, #0f2430 100%);
+      padding: 26px 28px;
+      margin-bottom: 24px;
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 1.9rem; }
+    .hero p { margin: 0 0 14px; color: var(--muted); max-width: 820px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 12px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 700;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.7);
+    }
+    .pill.cyan { color: var(--cyan); border-color: rgba(56,189,248,0.45); }
+    .pill.yellow { color: var(--yellow); border-color: rgba(250,204,21,0.45); }
+    .pill.green { color: var(--green); border-color: rgba(74,222,128,0.45); }
+    .pill.purple { color: var(--purple); border-color: rgba(192,132,252,0.45); }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 22px;
+    }
+    section h2 { margin: 0 0 10px; font-size: 1.38rem; color: #f8fafc; }
+    section h3 { margin: 14px 0 6px; font-size: 1.05rem; color: #7dd3fc; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .callout {
+      border-left: 4px solid var(--cyan);
+      background: rgba(56, 189, 248, 0.08);
+      padding: 12px 16px;
+      border-radius: 0 10px 10px 0;
+      margin: 12px 0;
+    }
+    .callout.yellow { border-left-color: var(--yellow); background: rgba(250, 204, 21, 0.08); }
+    .callout.green { border-left-color: var(--green); background: rgba(74, 222, 128, 0.08); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    button.ui-btn {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.ui-btn:hover { border-color: var(--cyan); }
+    button.ui-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--cyan);
+      color: #7dd3fc;
+    }
+    .bit-btn {
+      font-family: ui-monospace, monospace;
+      font-size: 0.95rem;
+      font-weight: 800;
+      width: 34px;
+      height: 32px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: #94a3b8;
+      cursor: pointer;
+    }
+    .bit-btn.one {
+      background: rgba(74, 222, 128, 0.2);
+      border-color: var(--green);
+      color: var(--green);
+    }
+    .bit-btn.zero {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: var(--cyan);
+    }
+    input[type="range"] { accent-color: var(--cyan); width: 140px; }
+    canvas {
+      width: 100%;
+      background: #080d16;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    .pipeline {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin: 14px 0;
+    }
+    .pipe-step {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 12px;
+      font-size: 0.86rem;
+      font-weight: 700;
+    }
+    .pipe-arrow { color: var(--cyan); font-weight: 900; font-size: 1.1rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      font-size: 0.9rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th { background: var(--panel-2); color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand"><span class="dot"></span> T-Dongle S3 — Waves &amp; Symbols → Bits</div>
+    <div class="nav-links">
+      <a href="index.html">← Main RF Lab</a>
+      <a href="sdr.html">📡 SDR Mode</a>
+      <a href="#gfsk">1. BLE GFSK</a>
+      <a href="#qam">2. Wi-Fi I/Q &amp; QAM</a>
+      <a href="#gray">3. Gray Coding</a>
+      <a href="#ofdm">4. OFDM &amp; Echoes</a>
+      <a href="#fec">5. Soft Bits &amp; FEC</a>
+    </div>
+  </nav>
+
+  <div class="container">
+    <div class="hero">
+      <h1>🔢 From Radio Waves &amp; Symbols to Bits</h1>
+      <p>
+        A radio wave is just a smooth, analog wiggle of voltage on an antenna — there are no literal <code>1</code>s and <code>0</code>s flying through the air! Here's the step-by-step magic that turns those wiggles into <strong>symbols</strong>, and turns symbols into reliable <strong>bits</strong> in Bluetooth LE (GFSK) and Wi-Fi (QAM + OFDM).
+      </p>
+      <div class="pills">
+        <span class="pill cyan">BLE: 1 Symbol = 1 Bit (GFSK)</span>
+        <span class="pill yellow">Wi-Fi: 1 Symbol = 1 to 6+ Bits (QAM)</span>
+        <span class="pill green">Gray Coding &amp; Decision Boundaries</span>
+        <span class="pill purple">OFDM FFT + Soft-Bit FEC</span>
+      </div>
+    </div>
+
+    <!-- Section 1: BLE GFSK -->
+    <section id="gfsk">
+      <h2>1. Bluetooth LE (GFSK): Turning Frequency Shifts into Bits</h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Bluetooth Low Energy keeps things brilliantly simple and battery-friendly. It keeps the wave's <strong>amplitude constant</strong> and nudges the <strong>frequency</strong> slightly higher for a <code>1</code> (<code>+250 kHz</code>) or slightly lower for a <code>0</code> (<code>−250 kHz</code>). Click any bit below or add noise to watch how the receiver slices the wave back into bits!
+      </p>
+      <div class="controls">
+        <span style="font-size:0.86rem;color:var(--muted);font-weight:600;">Click bits to toggle:</span>
+        <div id="gfskBits" style="display:flex;gap:5px;"></div>
+        <label style="font-size:0.85rem;color:var(--muted);margin-left:8px;">
+          RF Noise: <strong id="gfskNoiseLbl" style="color:#f8fafc;">Low</strong>
+          <input id="gfskNoise" type="range" min="0" max="100" value="15" />
+        </label>
+        <button id="gfskGaussBtn" class="ui-btn active">Gaussian Filter: ON (GFSK)</button>
+      </div>
+      <canvas id="gfskCanvas" width="1060" height="290"></canvas>
+      <p id="gfskReadout" style="font-size:0.88rem;color:var(--muted);margin:8px 0 0;"></p>
+      <div class="callout">
+        <strong>How the receiver decodes GFSK in 3 steps:</strong>
+        (1) An <strong>FM discriminator</strong> measures instantaneous frequency (positive = faster wiggles, negative = slower wiggles).
+        (2) <strong>Clock recovery</strong> locks onto the center of each 1 µs symbol (the glowing dots).
+        (3) A simple <strong>slicer</strong> checks: <em>above 0 kHz → <code>1</code>, below 0 kHz → <code>0</code>!</em>
+        The "G" (Gaussian filter) smooths the sharp corners between bits so BLE stays tidy inside its 1 MHz channel instead of splashing into neighbors.
+      </div>
+    </section>
+
+    <!-- Section 2: Wi-Fi I/Q & QAM -->
+    <section id="qam">
+      <h2>2. Wi-Fi (I/Q &amp; QAM): Packing 2 to 6 Bits into Every Symbol</h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Wi-Fi needs 10×–100× more speed than BLE, so 1 bit per symbol isn't enough. Instead, Wi-Fi varies <strong>both amplitude AND phase</strong> at the same time using two perpendicular waves on the exact same frequency:
+        <strong>I (In-phase, cosine)</strong> and <strong>Q (Quadrature, sine)</strong>.
+      </p>
+      <div class="controls">
+        <span style="font-size:0.86rem;color:var(--muted);font-weight:600;">Modulation:</span>
+        <button class="ui-btn qam-btn" data-mode="bpsk">BPSK (1 bit/sym)</button>
+        <button class="ui-btn qam-btn" data-mode="qpsk">QPSK (2 bits/sym)</button>
+        <button class="ui-btn qam-btn active" data-mode="qam16">16-QAM (4 bits/sym)</button>
+        <label style="font-size:0.85rem;color:var(--muted);margin-left:8px;">
+          Noise / Interference: <strong id="qamNoiseLbl" style="color:#f8fafc;">Low (SNR 24 dB)</strong>
+          <input id="qamNoise" type="range" min="0" max="100" value="18" />
+        </label>
+        <span style="font-size:0.84rem;color:var(--yellow);">👆 Click or drag anywhere on the constellation!</span>
+      </div>
+      <div class="grid-2">
+        <div>
+          <canvas id="constCanvas" width="510" height="420" style="cursor:crosshair;"></canvas>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <canvas id="waveCanvas" width="510" height="215"></canvas>
+          <div class="card" style="flex:1;">
+            <h3 style="margin-top:0;">Live Symbol-to-Bit Slicer</h3>
+            <div id="qamDecodeBox" style="font-family:ui-monospace,monospace;font-size:0.92rem;line-height:1.7;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="callout yellow">
+        <strong>How the hardware extracts (I, Q) from a single antenna wire:</strong>
+        The receiver splits the incoming RF signal into two paths: Path 1 multiplies it by <code>cos(ωt)</code> and low-pass filters to get the <strong>I</strong> number; Path 2 multiplies by <code>−sin(ωt)</code> to get the <strong>Q</strong> number. Because <code>cos</code> and <code>sin</code> are mathematically orthogonal (their average product is 0), they never interfere with each other — giving you an exact <code>(I, Q)</code> dot on the 2D constellation!
+      </div>
+    </section>
+
+    <!-- Section 3: Gray Coding -->
+    <section id="gray">
+      <h2>3. Gray Coding: Why Neighboring Symbols Differ by Only 1 Bit</h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Look closely at the 4-bit labels on the <strong>16-QAM</strong> grid above. Notice they do <em>not</em> count <code>00, 01, 10, 11</code> across the I or Q axis — instead they use <strong>Gray code: <code>00, 01, 11, 10</code></strong>!
+      </p>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Naive Binary (Bad!)</h3>
+          <p style="color:var(--muted);margin-bottom:0;">
+            Between <code>01</code> (1) and <code>10</code> (2), <strong>both bits flip at once</strong>. If noise nudges a symbol just 1 mm across the center line, you suffer <strong>2 bit errors</strong> from a single tiny noise spike.
+          </p>
+        </div>
+        <div class="card">
+          <h3>Gray Code (What Wi-Fi Uses!)</h3>
+          <p style="color:var(--muted);margin-bottom:0;">
+            Every adjacent cell (left, right, up, or down) differs by <strong>exactly 1 bit</strong> (<code>00 → 01 → 11 → 10</code>). When noise pushes a symbol into the neighboring box, 3 of the 4 bits are still 100% right — making error correction dramatically easier!
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: OFDM -->
+    <section id="ofdm">
+      <h2>4. Why Wi-Fi Wraps QAM Inside OFDM (52 Subcarriers)</h2>
+      <p style="color:var(--muted);margin-top:0;">
+        If Wi-Fi sent 16-QAM symbols super fast on a single frequency, radio waves bouncing off walls and furniture (<strong>multipath echoes</strong>) would smear one symbol right on top of the next! Wi-Fi solves this with <strong>OFDM (Orthogonal Frequency-Division Multiplexing)</strong>:
+      </p>
+      <div class="pipeline">
+        <div class="pipe-step">1. Split 20 MHz into 52 slow subcarriers</div>
+        <span class="pipe-arrow">→</span>
+        <div class="pipe-step">2. Add 0.8 µs Cyclic Prefix (echo guard)</div>
+        <span class="pipe-arrow">→</span>
+        <div class="pipe-step">3. Receiver runs 64-pt FFT</div>
+        <span class="pipe-arrow">→</span>
+        <div class="pipe-step">4. 4 Pilot tones undo room echoes</div>
+        <span class="pipe-arrow">→</span>
+        <div class="pipe-step">5. Slice 48 data QAM symbols → Bits!</div>
+      </div>
+      <p style="color:var(--muted);margin-bottom:0;">
+        Instead of one fragile fast stream, Wi-Fi sends <strong>48 parallel QAM symbols at once</strong> every 4 µs — each slow enough that indoor wall echoes die out inside the guard interval!
+      </p>
+    </section>
+
+    <!-- Section 5: Soft Bits & FEC -->
+    <section id="fec">
+      <h2>5. Soft Bits, Error Correction &amp; Why RSSI Controls Your Speed</h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Real Wi-Fi chips don't just make a blind hard guess ("definitely a 1") when a dot lands right near a decision boundary! Instead, they compute a <strong>Soft Bit (LLR — Log-Likelihood Ratio)</strong>:
+      </p>
+      <div class="callout green">
+        <strong>Hard bit:</strong> <code>"1"</code> (no confidence info).<br/>
+        <strong>Soft bit:</strong> <code>"+0.95 (very sure it's 1)"</code> vs. <code>"+0.04 (barely over the line, probably noisy!)"</code>.<br/>
+        The <strong>FEC decoder</strong> (Viterbi / LDPC) uses redundant parity bits + those confidence scores to fix the uncertain bits automatically — and then a final <strong>CRC-32</strong> checksum verifies that every single bit in the packet arrived uncorrupted!
+      </div>
+
+      <h3>Connecting It Back to Your T-Dongle S3 RSSI</h3>
+      <table>
+        <thead>
+          <tr><th>Dongle RSSI</th><th>SNR Quality</th><th>Wi-Fi Modulation</th><th>Bits / Symbol</th><th>Why?</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>-45 to -60 dBm</code></td><td>Excellent</td><td><strong>64-QAM / 256-QAM</strong></td><td>6–8 bits</td><td>Tight clouds stay cleanly inside tiny decision boxes.</td></tr>
+          <tr><td><code>-65 to -74 dBm</code></td><td>Good</td><td><strong>16-QAM</strong></td><td>4 bits</td><td>Medium boxes tolerate moderate room noise.</td></tr>
+          <tr><td><code>-75 to -82 dBm</code></td><td>Fair</td><td><strong>QPSK</strong></td><td>2 bits</td><td>4 big quadrants — much harder for noise to cross a line.</td></tr>
+          <tr><td><code>-83 to -92 dBm</code></td><td>Weak / Edge</td><td><strong>BPSK</strong></td><td>1 bit</td><td>Only 2 huge halves — maximum survival range!</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+  (() => {
+    // =========================================================================
+    // 1. BLE GFSK Interactive Demodulator
+    // =========================================================================
+    const bits = [1, 0, 1, 1, 0, 0, 1, 0];
+    let gfskNoise = 15;
+    let useGauss = true;
+    const bitsDiv = document.getElementById('gfskBits');
+    const gfskCanvas = document.getElementById('gfskCanvas');
+    const gCtx = gfskCanvas.getContext('2d');
+
+    function renderBitButtons() {
+      bitsDiv.innerHTML = '';
+      bits.forEach((b, i) => {
+        const btn = document.createElement('button');
+        btn.className = 'bit-btn ' + (b ? 'one' : 'zero');
+        btn.textContent = String(b);
+        btn.addEventListener('click', () => {
+          bits[i] = bits[i] ? 0 : 1;
+          renderBitButtons();
+          drawGfsk();
+        });
+        bitsDiv.appendChild(btn);
+      });
+    }
+
+    const noiseEl = document.getElementById('gfskNoise');
+    const noiseLbl = document.getElementById('gfskNoiseLbl');
+    noiseEl.addEventListener('input', () => {
+      gfskNoise = Number(noiseEl.value);
+      noiseLbl.textContent = gfskNoise < 25 ? 'Low' : gfskNoise < 60 ? 'Medium' : 'High!';
+      drawGfsk();
+    });
+    const gaussBtn = document.getElementById('gfskGaussBtn');
+    gaussBtn.addEventListener('click', () => {
+      useGauss = !useGauss;
+      gaussBtn.textContent = useGauss ? 'Gaussian Filter: ON (GFSK)' : 'Gaussian Filter: OFF (Raw FSK)';
+      gaussBtn.classList.toggle('active', useGauss);
+      drawGfsk();
+    });
+
+    function drawGfsk() {
+      const W = gfskCanvas.width, H = gfskCanvas.height;
+      const padL = 62, padR = 16;
+      const pw = W - padL - padR;
+      gCtx.fillStyle = '#080d16';
+      gCtx.fillRect(0, 0, W, H);
+
+      const N = 400;
+      const rawFreq = new Float32Array(N);
+      const spb = N / bits.length;
+      for (let i = 0; i < N; i++) {
+        const bi = Math.min(bits.length - 1, Math.floor(i / spb));
+        rawFreq[i] = bits[bi] ? 1.0 : -1.0;
+      }
+      // Optional Gaussian smoothing
+      const freq = new Float32Array(N);
+      if (useGauss) {
+        const sigma = spb * 0.24;
+        for (let i = 0; i < N; i++) {
+          let sum = 0, wsum = 0;
+          for (let k = -18; k <= 18; k++) {
+            const idx = Math.max(0, Math.min(N - 1, i + k));
+            const w = Math.exp(-(k * k) / (2 * sigma * sigma));
+            sum += rawFreq[idx] * w;
+            wsum += w;
+          }
+          freq[i] = sum / wsum;
+        }
+      } else {
+        freq.set(rawFreq);
+      }
+      // Deterministic pseudo-noise so dragging slider feels responsive
+      const noisyFreq = new Float32Array(N);
+      const nAmp = (gfskNoise / 100) * 1.45;
+      for (let i = 0; i < N; i++) {
+        const n = Math.sin(i * 1.73 + 0.5) * 0.55 + Math.cos(i * 3.11) * 0.45;
+        noisyFreq[i] = freq[i] + n * nAmp;
+      }
+
+      // Top panel: RF Carrier Wave (y = 22..118)
+      const topMid = 70, topAmp = 36;
+      gCtx.fillStyle = '#94a3b8';
+      gCtx.font = '11px monospace';
+      gCtx.textAlign = 'left';
+      gCtx.fillText('RF Wave', 8, topMid - 4);
+      gCtx.fillText('(FM)', 8, topMid + 12);
+
+      // Symbol slot dividers
+      for (let b = 0; b <= bits.length; b++) {
+        const x = padL + (b / bits.length) * pw;
+        gCtx.strokeStyle = 'rgba(51,65,85,0.5)';
+        gCtx.beginPath(); gCtx.moveTo(x, 14); gCtx.lineTo(x, H - 24); gCtx.stroke();
+      }
+
+      let phase = 0;
+      gCtx.strokeStyle = '#38bdf8';
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      for (let i = 0; i < N; i++) {
+        phase += 0.36 + freq[i] * 0.17;
+        const x = padL + (i / (N - 1)) * pw;
+        const y = topMid - Math.sin(phase) * topAmp;
+        i === 0 ? gCtx.moveTo(x, y) : gCtx.lineTo(x, y);
+      }
+      gCtx.stroke();
+
+      // Bottom panel: Demodulated Frequency + Slicer (y = 148..252)
+      const botMid = 200, botAmp = 38;
+      gCtx.fillStyle = '#94a3b8';
+      gCtx.fillText('+250k', 12, botMid - botAmp + 4);
+      gCtx.fillText('  0', 12, botMid + 4);
+      gCtx.fillText('-250k', 12, botMid + botAmp + 4);
+
+      // Zero threshold line
+      gCtx.strokeStyle = 'rgba(250,204,21,0.55)';
+      gCtx.setLineDash([5, 5]);
+      gCtx.beginPath(); gCtx.moveTo(padL, botMid); gCtx.lineTo(padL + pw, botMid); gCtx.stroke();
+      gCtx.setLineDash([]);
+
+      gCtx.strokeStyle = '#c084fc';
+      gCtx.lineWidth = 2.2;
+      gCtx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const x = padL + (i / (N - 1)) * pw;
+        const y = botMid - Math.max(-1.4, Math.min(1.4, noisyFreq[i])) * botAmp;
+        i === 0 ? gCtx.moveTo(x, y) : gCtx.lineTo(x, y);
+      }
+      gCtx.stroke();
+
+      // Sample at center of each symbol -> slice to bit!
+      const decoded = [];
+      let errors = 0;
+      for (let b = 0; b < bits.length; b++) {
+        const centerIdx = Math.floor((b + 0.5) * spb);
+        const val = noisyFreq[centerIdx];
+        const dec = val >= 0 ? 1 : 0;
+        decoded.push(dec);
+        const ok = dec === bits[b];
+        if (!ok) errors++;
+        const x = padL + ((b + 0.5) / bits.length) * pw;
+        const y = botMid - Math.max(-1.4, Math.min(1.4, val)) * botAmp;
+
+        gCtx.fillStyle = ok ? '#4ade80' : '#f87171';
+        gCtx.beginPath(); gCtx.arc(x, y, 5.5, 0, Math.PI * 2); gCtx.fill();
+
+        gCtx.font = 'bold 13px monospace';
+        gCtx.textAlign = 'center';
+        gCtx.fillText(ok ? String(dec) : `${dec}!`, x, H - 8);
+      }
+
+      document.getElementById('gfskReadout').innerHTML =
+        `Sent: <code>${bits.join('')}</code>  →  Decoded at clock centers: <code>${decoded.join('')}</code>  •  ` +
+        (errors === 0
+          ? `<span style="color:#4ade80;font-weight:700;">0 bit errors ✓</span>`
+          : `<span style="color:#f87171;font-weight:700;">${errors} bit error(s) — noise pushed sample(s) across the 0 kHz slicer!</span>`);
+    }
+
+    renderBitButtons();
+    drawGfsk();
+
+    // =========================================================================
+    // 2. Wi-Fi I/Q & QAM Interactive Constellation + Waveform
+    // =========================================================================
+    const constCanvas = document.getElementById('constCanvas');
+    const waveCanvas = document.getElementById('waveCanvas');
+    const cCtx = constCanvas.getContext('2d');
+    const wCtx = waveCanvas.getContext('2d');
+
+    let qamMode = 'qam16';
+    let qamNoise = 18;
+    let rxI = 0.72, rxQ = 0.65; // Normalized [-1.25..1.25]
+    let dragging = false;
+
+    const GRAY2 = ['00', '01', '11', '10']; // -3, -1, +1, +3
+
+    function getConstellation(mode) {
+      const pts = [];
+      if (mode === 'bpsk') {
+        pts.push({ i: -0.75, q: 0, bits: '0' }, { i: 0.75, q: 0, bits: '1' });
+      } else if (mode === 'qpsk') {
+        const vals = [-0.65, 0.65];
+        for (let qi = 0; qi < 2; qi++) {
+          for (let ii = 0; ii < 2; ii++) {
+            pts.push({ i: vals[ii], q: vals[qi], bits: `${ii}${qi}` });
+          }
+        }
+      } else {
+        const vals = [-0.9, -0.3, 0.3, 0.9];
+        for (let qi = 0; qi < 4; qi++) {
+          for (let ii = 0; ii < 4; ii++) {
+            pts.push({ i: vals[ii], q: vals[qi], bits: GRAY2[ii] + GRAY2[qi] });
+          }
+        }
+      }
+      return pts;
+    }
+
+    document.querySelectorAll('.qam-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        qamMode = btn.dataset.mode;
+        document.querySelectorAll('.qam-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        drawQam();
+      });
+    });
+
+    const qamNoiseEl = document.getElementById('qamNoise');
+    const qamNoiseLbl = document.getElementById('qamNoiseLbl');
+    qamNoiseEl.addEventListener('input', () => {
+      qamNoise = Number(qamNoiseEl.value);
+      const snr = Math.round(30 - qamNoise * 0.24);
+      qamNoiseLbl.textContent = (qamNoise < 25 ? 'Low' : qamNoise < 60 ? 'Medium' : 'High') + ` (SNR ~${snr} dB)`;
+      drawQam();
+    });
+
+    function updateRxFromMouse(evt) {
+      const rect = constCanvas.getBoundingClientRect();
+      const px = ((evt.clientX - rect.left) / rect.width) * constCanvas.width;
+      const py = ((evt.clientY - rect.top) / rect.height) * constCanvas.height;
+      const cx = constCanvas.width / 2, cy = constCanvas.height / 2;
+      const scale = Math.min(constCanvas.width, constCanvas.height) * 0.38;
+      rxI = Math.max(-1.2, Math.min(1.2, (px - cx) / scale));
+      rxQ = Math.max(-1.2, Math.min(1.2, (cy - py) / scale));
+      drawQam();
+    }
+    constCanvas.addEventListener('pointerdown', e => { dragging = true; updateRxFromMouse(e); });
+    window.addEventListener('pointermove', e => { if (dragging) updateRxFromMouse(e); });
+    window.addEventListener('pointerup', () => { dragging = false; });
+
+    function drawQam() {
+      const W = constCanvas.width, H = constCanvas.height;
+      const cx = W / 2, cy = H / 2;
+      const scale = Math.min(W, H) * 0.38;
+      const toX = v => cx + v * scale;
+      const toY = v => cy - v * scale;
+
+      cCtx.fillStyle = '#080d16';
+      cCtx.fillRect(0, 0, W, H);
+
+      // Decision boundary lines
+      cCtx.strokeStyle = 'rgba(250,204,21,0.32)';
+      cCtx.lineWidth = 1.2;
+      cCtx.setLineDash([5, 5]);
+      const bounds = qamMode === 'bpsk' ? [0] : qamMode === 'qpsk' ? [0] : [-0.6, 0, 0.6];
+      bounds.forEach(b => {
+        cCtx.beginPath(); cCtx.moveTo(toX(b), 16); cCtx.lineTo(toX(b), H - 16); cCtx.stroke();
+        if (qamMode !== 'bpsk') {
+          cCtx.beginPath(); cCtx.moveTo(16, toY(b)); cCtx.lineTo(W - 16, toY(b)); cCtx.stroke();
+        }
+      });
+      cCtx.setLineDash([]);
+
+      // Main I and Q axes
+      cCtx.strokeStyle = 'rgba(148,163,184,0.45)';
+      cCtx.lineWidth = 1.5;
+      cCtx.beginPath(); cCtx.moveTo(16, cy); cCtx.lineTo(W - 16, cy); cCtx.stroke();
+      cCtx.beginPath(); cCtx.moveTo(cx, 16); cCtx.lineTo(cx, H - 16); cCtx.stroke();
+      cCtx.fillStyle = '#94a3b8';
+      cCtx.font = 'bold 12px monospace';
+      cCtx.textAlign = 'right'; cCtx.fillText('I (cos) →', W - 18, cy - 6);
+      cCtx.textAlign = 'left';  cCtx.fillText('↑ Q (sin)', cx + 6, 28);
+
+      const pts = getConstellation(qamMode);
+      // Find nearest symbol
+      let best = pts[0], bestDist = 1e9;
+      for (const p of pts) {
+        const d = Math.hypot(rxI - p.i, rxQ - p.q);
+        if (d < bestDist) { bestDist = d; best = p; }
+      }
+
+      // Draw noise cloud around nearest ideal point to illustrate SNR
+      const sigma = (qamNoise / 100) * 0.24;
+      if (sigma > 0.01) {
+        cCtx.fillStyle = 'rgba(56,189,248,0.28)';
+        for (let k = 0; k < 28; k++) {
+          const ang = k * 2.39996;
+          const r = sigma * (0.25 + ((k * 37) % 100) / 100);
+          cCtx.beginPath();
+          cCtx.arc(toX(best.i + Math.cos(ang) * r), toY(best.q + Math.sin(ang) * r), 2.3, 0, Math.PI * 2);
+          cCtx.fill();
+        }
+      }
+
+      // Draw ideal constellation points
+      for (const p of pts) {
+        const isBest = p === best;
+        const x = toX(p.i), y = toY(p.q);
+        cCtx.fillStyle = isBest ? '#4ade80' : '#38bdf8';
+        cCtx.beginPath(); cCtx.arc(x, y, isBest ? 7.5 : 5, 0, Math.PI * 2); cCtx.fill();
+        cCtx.fillStyle = isBest ? '#f8fafc' : '#94a3b8';
+        cCtx.font = isBest ? 'bold 12px monospace' : '11px monospace';
+        cCtx.textAlign = 'center';
+        cCtx.fillText(p.bits, x, y - 11);
+      }
+
+      // Line from received sample (rxI, rxQ) to nearest symbol
+      cCtx.strokeStyle = 'rgba(250,204,21,0.85)';
+      cCtx.lineWidth = 1.6;
+      cCtx.beginPath(); cCtx.moveTo(toX(rxI), toY(rxQ)); cCtx.lineTo(toX(best.i), toY(best.q)); cCtx.stroke();
+
+      // Received sample dot
+      cCtx.fillStyle = '#facc15';
+      cCtx.beginPath(); cCtx.arc(toX(rxI), toY(rxQ), 6.5, 0, Math.PI * 2); cCtx.fill();
+      cCtx.strokeStyle = '#0b111b'; cCtx.lineWidth = 2; cCtx.stroke();
+
+      // Draw corresponding time-domain RF waveform: s(t) = I*cos(wt) - Q*sin(wt)
+      const WW = waveCanvas.width, WH = waveCanvas.height;
+      const wMid = WH / 2, wAmp = WH * 0.34;
+      wCtx.fillStyle = '#080d16'; wCtx.fillRect(0, 0, WW, WH);
+      wCtx.strokeStyle = 'rgba(51,65,85,0.5)';
+      wCtx.beginPath(); wCtx.moveTo(12, wMid); wCtx.lineTo(WW - 12, wMid); wCtx.stroke();
+
+      // Reference cos(wt) in faint gray
+      wCtx.strokeStyle = 'rgba(148,163,184,0.22)';
+      wCtx.lineWidth = 1.2;
+      wCtx.beginPath();
+      for (let x = 12; x < WW - 12; x++) {
+        const t = ((x - 12) / (WW - 24)) * Math.PI * 4;
+        const y = wMid - Math.cos(t) * wAmp * 0.7;
+        x === 12 ? wCtx.moveTo(x, y) : wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+
+      // Combined QAM wave s(t) = I*cos(wt) - Q*sin(wt)
+      wCtx.strokeStyle = '#4ade80';
+      wCtx.lineWidth = 2.4;
+      wCtx.beginPath();
+      for (let x = 12; x < WW - 12; x++) {
+        const t = ((x - 12) / (WW - 24)) * Math.PI * 4;
+        const s = (rxI * Math.cos(t) - rxQ * Math.sin(t)) / 1.3;
+        const y = wMid - s * wAmp;
+        x === 12 ? wCtx.moveTo(x, y) : wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+
+      wCtx.fillStyle = '#94a3b8';
+      wCtx.font = '11px monospace';
+      wCtx.textAlign = 'left';
+      wCtx.fillText('Time-domain symbol wave: s(t) = I·cos(ωt) − Q·sin(ωt)', 14, 18);
+
+      const amp = Math.hypot(rxI, rxQ);
+      const deg = (Math.atan2(rxQ, rxI) * 180 / Math.PI).toFixed(0);
+      const margin = bestDist < 0.14 ? 'High confidence (clean!)' : bestDist < 0.28 ? 'Moderate (soft bit)' : 'Near boundary (noisy!)';
+      document.getElementById('qamDecodeBox').innerHTML =
+        `Received Sample: <span style="color:#facc15;">I = ${rxI.toFixed(2)}, Q = ${rxQ.toFixed(2)}</span><br/>` +
+        `Polar Form:      Amp = ${amp.toFixed(2)}, Phase = ${deg}°<br/>` +
+        `Nearest Symbol:  (${best.i.toFixed(2)}, ${best.q.toFixed(2)})  •  Error = ${bestDist.toFixed(2)}<br/>` +
+        `Decoded Bits:    <span style="color:#4ade80;font-size:1.15rem;font-weight:800;">${best.bits}</span>  (${best.bits.length} bit${best.bits.length > 1 ? 's' : ''}/symbol)<br/>` +
+        `Confidence:      <span style="color:${bestDist < 0.25 ? '#7dd3fc' : '#fb923c'};">${margin}</span>`;
+    }
+
+    drawQam();
+  })();
+  </script>
+</body>
+</html>
