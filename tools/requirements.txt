@@ -1,0 +1,45 @@
+# Python dependencies for building, flashing, mirroring, and testing the
+# T-Dongle S3 Zephyr + Pigweed firmware.
+
+# West & Zephyr core build requirements
+west>=1.2,<2
+pyelftools>=0.29
+PyYAML>=6.0
+pykwalify
+jsonschema
+packaging
+patool>=2.0.0
+psutil>=5.6.6
+requests>=2.33.0
+semver
+tqdm>=4.67.1
+anytree
+tabulate
+intelhex
+colorama
+ply>=3.10
+Jinja2>=3.1
+cryptography>=42.0
+cbor2>=5.4
+
+# Protobuf + Pigweed RPC / HDLC / nanopb codegen
+# grpcio-tools provides a modern libprotoc (>=33) matching protobuf 6.x
+# (required for Pigweed's --experimental_editions protoc flags).
+grpcio-tools>=1.68
+protobuf>=5.29,<7
+
+# ESP32-S3 flashing & serial host tools
+esptool>=5.0
+pyserial>=3.5
+pillow>=10.0
+
+# Pigweed interactive console (pw_console)
+prompt_toolkit>=3.0
+ptpython>=3.0
+Pygments>=2.15
+pyperclip>=1.8
+websockets>=12.0
+rich>=13.0
+
+# Live hardware RPC test suite
+pytest>=8.0

@@ -1,0 +1,6 @@
+.git
+build*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tdongle_screen_*.png

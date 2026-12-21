@@ -1,0 +1,4 @@
+/* Enable the ESP32-S3 Wi-Fi peripheral (omitted from upstream tdongle_s3 DTS). */
+&wifi {
+	status = "okay";
+};

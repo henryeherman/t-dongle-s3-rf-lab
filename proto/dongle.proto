@@ -1,0 +1,217 @@
+syntax = "proto3";
+
+package tdongle;
+
+message Empty {}
+
+enum ConsoleMode {
+  CONSOLE_MODE_RPC = 0;
+  CONSOLE_MODE_ZEPHYR_SHELL = 1;
+}
+
+enum DisplayView {
+  VIEW_OVERVIEW = 0;
+  VIEW_CHANNELS = 1;
+  VIEW_APS = 2;
+  VIEW_LINK = 3;
+  VIEW_PET = 4;
+  VIEW_BLE = 5;
+  VIEW_WATERFALL = 6;
+  VIEW_DISTANCE = 7;
+}
+
+enum DistanceTargetKind {
+  DIST_TARGET_AUTO = 0;
+  DIST_TARGET_WIFI = 1;
+  DIST_TARGET_BLE = 2;
+}
+
+enum DistanceEnv {
+  DIST_ENV_INDOOR = 0;
+  DIST_ENV_OPEN = 1;
+  DIST_ENV_DENSE = 2;
+}
+
+enum PetSpecies {
+  PET_KITTEN = 0;
+  PET_PUPPY = 1;
+}
+
+message StatusResponse {
+  uint64 uptime_ms = 1;
+  uint32 boot_presses = 2;
+  string ipv4 = 3;
+  bool led_override = 4;
+  uint32 led_r = 5;
+  uint32 led_g = 6;
+  uint32 led_b = 7;
+  string display_message = 8;
+  DisplayView active_view = 9;
+  PetSpecies pet_species = 10;
+  string pet_mood = 11;
+}
+
+message SetPetRequest {
+  PetSpecies species = 1;
+  bool boop = 2;
+}
+
+message SetLedRequest {
+  // When false, clears the manual override and resumes the rainbow cycle.
+  bool override_enabled = 1;
+  uint32 r = 2;
+  uint32 g = 3;
+  uint32 b = 4;
+}
+
+message DisplayMessageRequest {
+  // Empty string clears the custom banner and restores the normal clock view.
+  string text = 1;
+}
+
+message SetViewRequest {
+  DisplayView view = 1;
+}
+
+message ExecShellRequest {
+  string command = 1;
+}
+
+message ExecShellResponse {
+  int32 exit_code = 1;
+  string output = 2;
+  bool truncated = 3;
+}
+
+message SetConsoleModeRequest {
+  ConsoleMode mode = 1;
+}
+
+message ScreenChunk {
+  uint32 width = 1;
+  uint32 height = 2;
+  uint32 y_offset = 3;
+  uint32 rows = 4;
+  bytes rgb565_be = 5;
+}
+
+service Dongle {
+  rpc GetStatus(Empty) returns (StatusResponse);
+  rpc SetLed(SetLedRequest) returns (Empty);
+  rpc DisplayMessage(DisplayMessageRequest) returns (Empty);
+  rpc SetView(SetViewRequest) returns (Empty);
+  rpc SetPet(SetPetRequest) returns (Empty);
+  rpc ExecShell(ExecShellRequest) returns (ExecShellResponse);
+  rpc SetConsoleMode(SetConsoleModeRequest) returns (Empty);
+  rpc CaptureScreen(Empty) returns (stream ScreenChunk);
+  rpc RebootToBootloader(Empty) returns (Empty);
+}
+
+// ---------------------------------------------------------------------------
+// Read-only Wi-Fi & LAN diagnostic service (scanner, channel analyzer, link)
+// ---------------------------------------------------------------------------
+
+message ApInfo {
+  string ssid = 1;
+  string bssid = 2;
+  uint32 channel = 3;
+  int32 rssi = 4;
+  string security = 5;
+  string mfp = 6;
+  bool hidden = 7;
+}
+
+message ChannelStats {
+  uint32 channel = 1;
+  uint32 ap_count = 2;
+  uint32 overlapping_aps = 3;
+  int32 max_rssi = 4;
+  uint32 overlap_score = 5;
+}
+
+message ChannelReport {
+  repeated ChannelStats channels = 1;
+  uint32 best_channel = 2;
+  uint32 total_aps = 3;
+  uint32 non_standard_aps = 4;
+}
+
+message LinkQuality {
+  bool connected = 1;
+  string ssid = 2;
+  string bssid = 3;
+  uint32 channel = 4;
+  int32 rssi = 5;
+  string link_mode = 6;
+  string security = 7;
+  string ipv4 = 8;
+  string netmask = 9;
+  string gateway = 10;
+  int32 gateway_rtt_ms = 11;
+  uint32 lan_hosts_known = 12;
+}
+
+message LanHost {
+  string ip = 1;
+  string mac = 2;
+  bool is_gateway = 3;
+  bool icmp_reply = 4;
+  int32 rtt_ms = 5;
+}
+
+message BleDevice {
+  string addr = 1;
+  string addr_type = 2;
+  string name = 3;
+  string vendor = 4;
+  uint32 company_id = 5;
+  uint32 service_uuid16 = 6;
+  int32 rssi = 7;
+  uint32 packets = 8;
+  bool connectable = 9;
+}
+
+message DistanceConfigRequest {
+  DistanceTargetKind target_kind = 1;
+  // Optional substring filter (SSID, BSSID, BLE name, vendor, or MAC).
+  string target = 2;
+  DistanceEnv env = 3;
+  // Optional 1 m reference power in dBm; 0 uses default (-40 Wi-Fi, -59 BLE).
+  int32 tx_power_1m_dbm = 4;
+}
+
+message DistanceEstimate {
+  bool valid = 1;
+  bool is_ble = 2;
+  string target_label = 3;
+  string target_addr = 4;
+  int32 rssi_raw = 5;
+  int32 rssi_ema_x10 = 6;       // Tenths of dBm (e.g. -645 = -64.5 dBm)
+  uint32 distance_cm = 7;       // Centimeters (e.g. 420 = 4.20 m)
+  uint32 min_distance_cm = 8;
+  uint32 max_distance_cm = 9;
+  int32 tx_power_1m_dbm = 10;
+  uint32 path_loss_n_x10 = 11;  // Tenths (20 = 2.0, 27 = 2.7, 35 = 3.5)
+  string env = 12;
+  string zone = 13;
+  string trend = 14;
+  uint32 samples = 15;
+}
+
+service Radio {
+  // Triggers a fresh 2.4 GHz scan and streams visible APs sorted by RSSI.
+  rpc ScanWifi(Empty) returns (stream ApInfo);
+  // Returns 2.4 GHz channel congestion & overlap metrics from the latest scan
+  // (automatically triggers a scan if none has completed yet).
+  rpc GetChannelReport(Empty) returns (ChannelReport);
+  // Returns current Wi-Fi link stats, RSSI, IP config, and gateway ping RTT.
+  rpc GetLinkQuality(Empty) returns (LinkQuality);
+  // Politely sweeps the connected /24 subnet via ICMP/ARP and streams hosts.
+  rpc ScanLan(Empty) returns (stream LanHost);
+  // Runs a passive BLE 5 advertisement scan and streams devices sorted by RSSI.
+  rpc ScanBle(Empty) returns (stream BleDevice);
+  // Configures target and RF path-loss parameters for the Distance view.
+  rpc SetDistanceConfig(DistanceConfigRequest) returns (Empty);
+  // Returns the current RSSI log-distance proximity estimate.
+  rpc GetDistanceEstimate(Empty) returns (DistanceEstimate);
+}

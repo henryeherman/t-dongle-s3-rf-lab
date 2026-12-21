@@ -1,0 +1,13 @@
+[package]
+name = "tdongle-gui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Native Rust HD dashboard & controller for LilyGO T-Dongle S3 (Pigweed HDLC RPC)"
+
+[dependencies]
+crc32fast = "1.4"
+eframe = "0.31"
+image = { version = "0.25", default-features = false, features = ["png"] }
+prost = "0.13"
+serialport = "4.7"

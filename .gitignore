@@ -1,0 +1,9 @@
+build*/
+gui/target/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tdongle_screen_*.png
+tdongle_lcd_*.png
+*.swp
+*~

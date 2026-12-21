@@ -1,0 +1,29 @@
+# West manifest for the LilyGO T-Dongle S3 (Zephyr + Pigweed).
+manifest:
+  self:
+    path: app
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+    - name: pigweed
+      # GitHub mirror of pigweed.googlesource.com (avoids gitcookie auth).
+      url-base: https://github.com/google
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.5.1
+      import:
+        name-allowlist:
+          - hal_espressif
+          - mbedtls
+          - tf-psa-crypto
+          - mcuboot
+          - picolibc
+          - nanopb
+
+    - name: pigweed
+      remote: pigweed
+      revision: be75297ebbc9fc0e617c4d87b437cb0b7ae99c89
+      path: modules/lib/pigweed

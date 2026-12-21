@@ -1,0 +1,37 @@
+tdongle.StatusResponse.ipv4 max_size:16
+tdongle.StatusResponse.display_message max_size:48
+tdongle.StatusResponse.pet_mood max_size:16
+tdongle.DisplayMessageRequest.text max_size:48
+tdongle.ExecShellRequest.command max_size:128
+tdongle.ExecShellResponse.output max_size:384
+tdongle.ScreenChunk.rgb565_be max_size:320
+
+tdongle.ApInfo.ssid max_size:33
+tdongle.ApInfo.bssid max_size:18
+tdongle.ApInfo.security max_size:24
+tdongle.ApInfo.mfp max_size:12
+
+tdongle.ChannelReport.channels max_count:13
+
+tdongle.LinkQuality.ssid max_size:33
+tdongle.LinkQuality.bssid max_size:18
+tdongle.LinkQuality.link_mode max_size:24
+tdongle.LinkQuality.security max_size:24
+tdongle.LinkQuality.ipv4 max_size:16
+tdongle.LinkQuality.netmask max_size:16
+tdongle.LinkQuality.gateway max_size:16
+
+tdongle.LanHost.ip max_size:16
+tdongle.LanHost.mac max_size:18
+
+tdongle.BleDevice.addr max_size:18
+tdongle.BleDevice.addr_type max_size:8
+tdongle.BleDevice.name max_size:32
+tdongle.BleDevice.vendor max_size:20
+
+tdongle.DistanceConfigRequest.target max_size:33
+tdongle.DistanceEstimate.target_label max_size:33
+tdongle.DistanceEstimate.target_addr max_size:18
+tdongle.DistanceEstimate.env max_size:12
+tdongle.DistanceEstimate.zone max_size:12
+tdongle.DistanceEstimate.trend max_size:12
