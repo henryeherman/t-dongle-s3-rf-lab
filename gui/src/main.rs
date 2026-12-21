@@ -1,6 +1,7 @@
 mod hdlc;
 mod proto;
 mod rpc_client;
+mod sdr_view;
 mod views;
 mod worker;
 
@@ -13,8 +14,9 @@ use eframe::egui::{
 
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, RpcClient, DEFAULT_BAUD};
+use crate::sdr_view::{draw_sdr_view, SdrUiState};
 use crate::views::{draw_hd_view, ViewUiState};
-use crate::worker::{UiCommand, WorkerHandle};
+use crate::worker::{DeviceMode, UiCommand, WorkerHandle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DrawerTab {
@@ -47,6 +49,7 @@ struct DongleApp {
     shell_input: String,
 
     view_ui: ViewUiState,
+    sdr_ui: SdrUiState,
 }
 
 impl DongleApp {
@@ -82,6 +85,7 @@ impl DongleApp {
             drawer: DrawerTab::Shell,
             shell_input: String::new(),
             view_ui: ViewUiState::default(),
+            sdr_ui: SdrUiState::default(),
         }
     }
 
@@ -119,6 +123,7 @@ impl eframe::App for DongleApp {
         // Snapshot shared state from the background RPC worker thread.
         let (
             connected,
+            device_mode,
             active_port,
             ports,
             busy_note,
@@ -133,6 +138,7 @@ impl eframe::App for DongleApp {
             ota_progress,
             ota_notice,
             lcd_snapshot,
+            sdr_snapshot,
             shell_history,
             logs_snapshot,
         ) = {
@@ -154,6 +160,7 @@ impl eframe::App for DongleApp {
                 .unwrap_or(false);
             (
                 st.connected,
+                st.device_mode,
                 st.active_port.clone(),
                 st.available_ports.clone(),
                 st.busy_note.clone(),
@@ -168,6 +175,7 @@ impl eframe::App for DongleApp {
                 st.ota_progress,
                 st.ota_notice.clone(),
                 st.lcd_frame.clone(),
+                st.sdr.clone(),
                 st.shell_history.clone(),
                 st.logs.iter().cloned().collect::<Vec<_>>(),
             )
@@ -220,7 +228,12 @@ impl eframe::App for DongleApp {
                     );
                     ui.separator();
 
-                    let (dot_col, status_txt) = if connected && usb_drive_mode {
+                    let (dot_col, status_txt) = if connected && device_mode == DeviceMode::Sdr {
+                        (
+                            Color32::from_rgb(192, 132, 252),
+                            format!("SDR Spectrum Mode ({active_port})"),
+                        )
+                    } else if connected && usb_drive_mode {
                         (
                             Color32::from_rgb(56, 189, 248),
                             format!("USB Drive Mode ({active_port})"),
@@ -228,7 +241,7 @@ impl eframe::App for DongleApp {
                     } else if connected {
                         (
                             Color32::from_rgb(74, 222, 128),
-                            format!("Connected ({active_port})"),
+                            format!("RF Lab Mode ({active_port})"),
                         )
                     } else {
                         (Color32::from_rgb(248, 113, 113), "Disconnected".to_string())
@@ -558,7 +571,21 @@ impl eframe::App for DongleApp {
                             }
                         }
                         ui.add_space(4.0);
-                        ui.add_enabled_ui(connected, |ui| {
+                        ui.add_enabled_ui(connected && device_mode == DeviceMode::RfLab, |ui| {
+                            if ui
+                                .button(
+                                    RichText::new("📡 Switch to SDR Spectrum Mode")
+                                        .color(Color32::from_rgb(192, 132, 252))
+                                        .strong(),
+                                )
+                                .on_hover_text(
+                                    "Swaps MCUboot into /SD:/apps/sdr.bin (2.4 GHz hardware RF spectrum analyzer) and reconnects in SDR Mode",
+                                )
+                                .clicked()
+                            {
+                                self.worker.send(UiCommand::EnterSdrMode);
+                            }
+                            ui.add_space(2.0);
                             if ui
                                 .button(
                                     RichText::new("💾 Switch to USB Flash Drive Mode")
@@ -833,6 +860,12 @@ impl eframe::App for DongleApp {
                                     self.worker.send(UiCommand::ExitUsbDriveMode);
                                 }
                             });
+                        return;
+                    }
+                    if connected && device_mode == DeviceMode::Sdr {
+                        draw_sdr_view(ui, &sdr_snapshot, &mut self.sdr_ui, &|cmd| {
+                            self.worker.send(cmd);
+                        });
                         return;
                     }
                     let jump = {

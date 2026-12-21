@@ -1,6 +1,7 @@
 //! Background serial + Pigweed RPC worker thread keeping the egui UI at 60 FPS.
 
 use std::collections::VecDeque;
+use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -8,10 +9,18 @@ use std::time::{Duration, Instant};
 
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, list_candidate_ports, RpcClient, DEFAULT_BAUD};
+use crate::sdr_view::{SdrState, MAX_SDR_WF_ROWS, SDR_NUM_BINS};
 
 pub const MAX_WATERFALL_ROWS: usize = 120;
 pub const MAX_RSSI_HISTORY: usize = 120;
 pub const MAX_LOG_LINES: usize = 400;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeviceMode {
+    #[default]
+    RfLab,
+    Sdr,
+}
 
 #[derive(Clone)]
 pub struct FrameBuffer {
@@ -25,10 +34,12 @@ pub struct FrameBuffer {
 #[derive(Default)]
 pub struct SharedState {
     pub connected: bool,
+    pub device_mode: DeviceMode,
     pub active_port: String,
     pub available_ports: Vec<String>,
     pub busy_note: String,
     pub last_error: Option<String>,
+    pub sdr: SdrState,
 
     pub status: Option<StatusResponse>,
     pub storage: Option<StorageInfo>,
@@ -96,6 +107,12 @@ pub enum UiCommand {
     SdSaveConfig,
     EnterUsbDriveMode,
     ExitUsbDriveMode,
+    EnterSdrMode,
+    ExitSdrMode,
+    SdrAdjustGain(i8),
+    SdrCycleLcdMode,
+    SdrResetPeaks,
+    SdrSetPaused(bool),
     ApplySdUpdate(String),
     OtaStreamFile(String),
     RebootToBootloader,
@@ -169,6 +186,7 @@ fn worker_loop(
     initial_port: Option<String>,
 ) {
     let mut client: Option<RpcClient> = None;
+    let mut sdr_session: Option<SdrSession> = None;
     let mut mirror_enabled = true;
     let mut log_buf = Vec::new();
     let mut frame_seq: u64 = 0;
@@ -181,10 +199,10 @@ fn worker_loop(
     let mut auto_reconnect_until: Option<Instant> = None;
     let mut last_reconnect_try = Instant::now() - Duration::from_secs(10);
 
-    // Try auto-connecting at startup.
+    // Try auto-connecting at startup (auto-detects RF Lab vs SDR Mode).
     let start_port = initial_port.or_else(detect_espressif_port);
     if let Some(p) = start_port {
-        connect_client(&state, &mut client, &p);
+        connect_any(&state, &mut client, &mut sdr_session, &p);
     }
 
     loop {
@@ -194,7 +212,7 @@ fn worker_loop(
                 UiCommand::Connect(port_opt) => {
                     let target = port_opt.or_else(detect_espressif_port);
                     if let Some(p) = target {
-                        connect_client(&state, &mut client, &p);
+                        connect_any(&state, &mut client, &mut sdr_session, &p);
                         last_status_poll = Instant::now() - Duration::from_secs(10);
                         last_telemetry_poll = Instant::now() - Duration::from_secs(10);
                         last_channel_poll = Instant::now() - Duration::from_secs(10);
@@ -206,6 +224,9 @@ fn worker_loop(
                     }
                 }
                 UiCommand::Disconnect => {
+                    if let Some(mut s) = sdr_session.take() {
+                        let _ = s.port.write_all(b"q");
+                    }
                     client = None;
                     if let Ok(mut st) = state.lock() {
                         st.connected = false;
@@ -553,6 +574,81 @@ fn worker_loop(
                         }
                     }
                 }
+                UiCommand::EnterSdrMode => {
+                    if let Some(c) = client.as_mut() {
+                        set_busy(&state, "Flashing /SD:/apps/sdr.bin to MCUboot slot1...");
+                        match c.apply_sd_update("apps/sdr.bin") {
+                            Ok(resp) if resp.ok => {
+                                client = None;
+                                auto_reconnect_until =
+                                    Some(Instant::now() + Duration::from_secs(35));
+                                // Give MCUboot a few seconds before probing so we don't fill RX FIFO mid-swap.
+                                last_reconnect_try = Instant::now() + Duration::from_secs(5);
+                                if let Ok(mut st) = state.lock() {
+                                    st.connected = false;
+                                    st.sdr = SdrState::default();
+                                    st.ota_notice = Some(resp.message);
+                                    st.busy_note =
+                                        "MCUboot swapping to SDR Mode (~10s)...".to_string();
+                                    st.last_error = None;
+                                }
+                            }
+                            Ok(resp) => {
+                                set_error(
+                                    &state,
+                                    Some(format!(
+                                        "{} (stage /SD:/apps/sdr.bin first)",
+                                        resp.message
+                                    )),
+                                );
+                                set_busy(&state, "");
+                            }
+                            Err(e) => {
+                                set_error(&state, Some(e));
+                                set_busy(&state, "");
+                            }
+                        }
+                    }
+                }
+                UiCommand::ExitSdrMode => {
+                    if let Some(mut s) = sdr_session.take() {
+                        let _ = s.port.write_all(b"qr");
+                        let _ = s.port.flush();
+                    }
+                    auto_reconnect_until = Some(Instant::now() + Duration::from_secs(45));
+                    // Wait for app-sdr to copy 1 MB rflab.bin to slot1 + MCUboot swap before probing.
+                    last_reconnect_try = Instant::now() + Duration::from_secs(12);
+                    if let Ok(mut st) = state.lock() {
+                        st.connected = false;
+                        st.busy_note =
+                            "MCUboot swapping back to RF Lab Mode (~20s)...".to_string();
+                        st.last_error = None;
+                    }
+                }
+                UiCommand::SdrAdjustGain(delta) => {
+                    if let Some(s) = sdr_session.as_mut() {
+                        let cmd = if delta >= 0 { b"+" } else { b"-" };
+                        let _ = s.port.write_all(cmd);
+                    }
+                }
+                UiCommand::SdrCycleLcdMode => {
+                    if let Some(s) = sdr_session.as_mut() {
+                        let _ = s.port.write_all(b"m");
+                    }
+                }
+                UiCommand::SdrResetPeaks => {
+                    if let Some(s) = sdr_session.as_mut() {
+                        let _ = s.port.write_all(b"c");
+                    }
+                    if let Ok(mut st) = state.lock() {
+                        st.sdr.peak_bins = [-100; SDR_NUM_BINS];
+                    }
+                }
+                UiCommand::SdrSetPaused(paused) => {
+                    if let Ok(mut st) = state.lock() {
+                        st.sdr.paused = paused;
+                    }
+                }
                 UiCommand::ApplySdUpdate(path) => {
                     if let Some(c) = client.as_mut() {
                         set_busy(&state, &format!("Flashing /SD:/{path} to MCUboot slot1..."));
@@ -702,18 +798,20 @@ fn worker_loop(
             }
         }
 
-        // Auto-reconnect window after switching between RF Lab and USB Drive Mode.
-        if client.is_none() {
+        // Auto-reconnect window after switching between RF Lab, USB Drive, and SDR Modes.
+        if client.is_none() && sdr_session.is_none() {
             if let Some(deadline) = auto_reconnect_until {
                 let now = Instant::now();
                 if now >= deadline {
                     auto_reconnect_until = None;
                     set_busy(&state, "");
-                } else if now.duration_since(last_reconnect_try) >= Duration::from_millis(800) {
+                } else if now >= last_reconnect_try
+                    && now.duration_since(last_reconnect_try) >= Duration::from_millis(1200)
+                {
                     last_reconnect_try = now;
                     if let Some(p) = detect_espressif_port() {
-                        connect_client(&state, &mut client, &p);
-                        if client.is_some() {
+                        connect_any(&state, &mut client, &mut sdr_session, &p);
+                        if client.is_some() || sdr_session.is_some() {
                             auto_reconnect_until = None;
                             last_status_poll = now - Duration::from_secs(10);
                             last_storage_poll = now - Duration::from_secs(10);
@@ -726,6 +824,17 @@ fn worker_loop(
                     }
                 }
             }
+        }
+
+        // High-FPS binary spectrum reader when connected in SDR Mode.
+        if let Some(s) = sdr_session.as_mut() {
+            if !s.poll_frames(&state) {
+                sdr_session = None;
+                if let Ok(mut st) = state.lock() {
+                    st.connected = false;
+                }
+            }
+            continue;
         }
 
         // Periodic polling when connected.
@@ -855,69 +964,250 @@ pub fn shell_quote_arg(s: &str) -> String {
     out
 }
 
-fn connect_client(
+struct SdrSession {
+    port: Box<dyn serialport::SerialPort>,
+    buf: Vec<u8>,
+    fps_frames: u32,
+    fps_window_start: Instant,
+}
+
+fn crc16_ccitt(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0xFFFF;
+    for &b in data {
+        crc ^= (b as u16) << 8;
+        for _ in 0..8 {
+            crc = if (crc & 0x8000) != 0 {
+                (crc << 1) ^ 0x1021
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}
+
+impl SdrSession {
+    fn poll_frames(&mut self, state: &Arc<Mutex<SharedState>>) -> bool {
+        let mut tmp = [0u8; 512];
+        match self.port.read(&mut tmp) {
+            Ok(n) if n > 0 => self.buf.extend_from_slice(&tmp[..n]),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(_) => return false,
+        }
+
+        const FRAME_LEN: usize = 96;
+        let mut parsed_any = false;
+        while self.buf.len() >= FRAME_LEN {
+            // Sync to "SDR1" magic header.
+            if &self.buf[0..4] != b"SDR1" {
+                if let Some(pos) = self.buf.windows(4).position(|w| w == b"SDR1") {
+                    self.buf.drain(..pos);
+                } else {
+                    let keep = self.buf.len().saturating_sub(3);
+                    self.buf.drain(..keep);
+                    break;
+                }
+                if self.buf.len() < FRAME_LEN {
+                    break;
+                }
+            }
+
+            let crc_want = u16::from_le_bytes([self.buf[94], self.buf[95]]);
+            let crc_got = crc16_ccitt(&self.buf[..94]);
+            if crc_got != crc_want {
+                self.buf.drain(..1);
+                continue;
+            }
+
+            let start_mhz = u16::from_le_bytes([self.buf[4], self.buf[5]]);
+            let num_bins = self.buf[6] as usize;
+            let rx_gain = self.buf[7];
+            let seq = u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]]);
+            let lcd_mode = self.buf[92];
+            let mut bins = [-100i8; SDR_NUM_BINS];
+            for (i, slot) in bins.iter_mut().enumerate().take(num_bins.min(SDR_NUM_BINS)) {
+                *slot = self.buf[12 + i] as i8;
+            }
+            self.buf.drain(..FRAME_LEN);
+
+            self.fps_frames += 1;
+            let elapsed = self.fps_window_start.elapsed().as_secs_f32();
+            let mut new_fps: Option<f32> = None;
+            if elapsed >= 0.5 {
+                new_fps = Some(self.fps_frames as f32 / elapsed);
+                self.fps_frames = 0;
+                self.fps_window_start = Instant::now();
+            }
+
+            let mut peak_idx = 0usize;
+            let mut sorted = bins;
+            for (i, &v) in bins.iter().enumerate() {
+                if v > bins[peak_idx] {
+                    peak_idx = i;
+                }
+            }
+            sorted.sort_unstable();
+            let floor_dbm = sorted[SDR_NUM_BINS / 4];
+
+            if let Ok(mut st) = state.lock() {
+                if let Some(fps) = new_fps {
+                    st.sdr.fps = fps;
+                }
+                st.sdr.rx_gain = rx_gain;
+                st.sdr.lcd_mode = lcd_mode;
+                st.sdr.seq = seq;
+                if !st.sdr.paused {
+                    st.sdr.start_mhz = start_mhz;
+                    st.sdr.bins = bins;
+                    for i in 0..SDR_NUM_BINS {
+                        if bins[i] > st.sdr.peak_bins[i] {
+                            st.sdr.peak_bins[i] = bins[i];
+                        }
+                    }
+                    st.sdr.peak_freq_mhz = start_mhz + peak_idx as u16;
+                    st.sdr.peak_dbm = bins[peak_idx];
+                    st.sdr.floor_dbm = floor_dbm;
+                    st.sdr.waterfall.push_front(bins);
+                    while st.sdr.waterfall.len() > MAX_SDR_WF_ROWS {
+                        st.sdr.waterfall.pop_back();
+                    }
+                    st.sdr.wf_seq = st.sdr.wf_seq.wrapping_add(1);
+                }
+            }
+            parsed_any = true;
+        }
+        if !parsed_any && self.buf.len() > 2048 {
+            self.buf.clear();
+        }
+        true
+    }
+}
+
+fn try_connect_sdr(
+    state: &Arc<Mutex<SharedState>>,
+    sdr_session: &mut Option<SdrSession>,
+    port_name: &str,
+) -> bool {
+    let Ok(mut port) = serialport::new(port_name, DEFAULT_BAUD)
+        .timeout(Duration::from_millis(40))
+        .open()
+    else {
+        return false;
+    };
+    // Stop any existing stream and send ping 'p' to verify app-sdr firmware.
+    let _ = port.write_all(b"qp");
+    let _ = port.flush();
+
+    let deadline = Instant::now() + Duration::from_millis(450);
+    let mut probe_buf = Vec::new();
+    let mut tmp = [0u8; 256];
+    let mut detected = false;
+    while Instant::now() < deadline {
+        match port.read(&mut tmp) {
+            Ok(n) if n > 0 => {
+                probe_buf.extend_from_slice(&tmp[..n]);
+                if probe_buf.windows(12).any(|w| w == b"T-DONGLE-SDR")
+                    || probe_buf.windows(4).any(|w| w == b"SDR1")
+                {
+                    detected = true;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !detected {
+        return false;
+    }
+
+    // Start high-speed binary spectrum stream!
+    let _ = port.write_all(b"b");
+    let _ = port.flush();
+    let _ = port.set_timeout(Duration::from_millis(25));
+
+    if let Ok(mut st) = state.lock() {
+        st.connected = true;
+        st.device_mode = DeviceMode::Sdr;
+        st.active_port = port_name.to_string();
+        st.last_error = None;
+        st.busy_note.clear();
+    }
+    *sdr_session = Some(SdrSession {
+        port,
+        buf: Vec::with_capacity(512),
+        fps_frames: 0,
+        fps_window_start: Instant::now(),
+    });
+    true
+}
+
+fn connect_any(
     state: &Arc<Mutex<SharedState>>,
     client: &mut Option<RpcClient>,
+    sdr_session: &mut Option<SdrSession>,
     port_name: &str,
 ) {
+    // Drop any previous handle before reopening the port.
+    *client = None;
+    if let Some(mut s) = sdr_session.take() {
+        let _ = s.port.write_all(b"q");
+    }
+
     set_busy(state, &format!("Connecting to {port_name}..."));
-    match RpcClient::open(port_name, DEFAULT_BAUD) {
-        Ok(mut c) => {
-            // Confirm RPC responsiveness immediately.
-            match c.get_status() {
-                Ok(status) => {
-                    let in_usb_drive = status.usb_drive_mode;
-                    let storage = c.get_storage_info().ok();
-                    let ota = c.get_ota_info().ok();
-                    let channels = if in_usb_drive {
-                        None
-                    } else {
-                        c.get_channel_report().ok()
-                    };
-                    let link = if in_usb_drive {
-                        None
-                    } else {
-                        c.get_link_quality().ok()
-                    };
-                    let dist = if in_usb_drive {
-                        None
-                    } else {
-                        c.get_distance_estimate().ok()
-                    };
-                    if let Ok(mut st) = state.lock() {
-                        st.connected = true;
-                        st.active_port = c.port_name().to_string();
-                        st.status = Some(status);
-                        st.storage = storage;
-                        st.ota = ota;
-                        st.ota_progress = None;
-                        if let Some(r) = channels {
-                            record_channel_report(&mut st, r);
-                        }
-                        st.link = link;
-                        st.distance = dist;
-                        st.last_error = None;
-                        st.busy_note.clear();
-                    }
-                    *client = Some(c);
-                }
-                Err(e) => {
-                    if let Ok(mut st) = state.lock() {
-                        st.connected = false;
-                        st.busy_note.clear();
-                        st.last_error = Some(format!(
-                            "Opened {port_name}, but RPC did not respond ({e}). If in Zephyr shell, type 'rpc' or press Ctrl+]."
-                        ));
-                    }
-                }
-            }
-        }
-        Err(e) => {
+    // 1. Try RF Lab Mode (Pigweed HDLC RPC) first.
+    if let Ok(mut c) = RpcClient::open(port_name, DEFAULT_BAUD) {
+        if let Ok(status) = c.get_status() {
+            let in_usb_drive = status.usb_drive_mode;
+            let storage = c.get_storage_info().ok();
+            let ota = c.get_ota_info().ok();
+            let channels = if in_usb_drive {
+                None
+            } else {
+                c.get_channel_report().ok()
+            };
+            let link = if in_usb_drive {
+                None
+            } else {
+                c.get_link_quality().ok()
+            };
+            let dist = if in_usb_drive {
+                None
+            } else {
+                c.get_distance_estimate().ok()
+            };
             if let Ok(mut st) = state.lock() {
-                st.connected = false;
+                st.connected = true;
+                st.device_mode = DeviceMode::RfLab;
+                st.active_port = c.port_name().to_string();
+                st.status = Some(status);
+                st.storage = storage;
+                st.ota = ota;
+                st.ota_progress = None;
+                if let Some(r) = channels {
+                    record_channel_report(&mut st, r);
+                }
+                st.link = link;
+                st.distance = dist;
+                st.last_error = None;
                 st.busy_note.clear();
-                st.last_error = Some(e);
             }
+            *client = Some(c);
+            return;
         }
+    }
+
+    // 2. Fallback: probe for SDR Mode (app-sdr binary spectrum streaming).
+    if try_connect_sdr(state, sdr_session, port_name) {
+        return;
+    }
+
+    if let Ok(mut st) = state.lock() {
+        st.connected = false;
+        st.busy_note.clear();
+        st.last_error = Some(format!(
+            "Opened {port_name}, but neither RF Lab RPC nor SDR Mode responded."
+        ));
     }
 }
