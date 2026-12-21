@@ -479,8 +479,9 @@ pub fn draw_sdr_view(
         plot.min.x + t.clamp(0.0, 1.0) * plot.width()
     };
     let dbm_to_y = |dbm: f32| -> f32 {
-        // -25 dBm top .. -100 dBm bottom
-        let t = ((dbm + 100.0) / 75.0).clamp(0.0, 1.0);
+        // Zoomed -45 dBm top .. -96 dBm bottom (51 dB span) so 2.4 GHz signals
+        // fill the plot vertically instead of leaving the top half empty.
+        let t = ((dbm + 96.0) / 51.0).clamp(0.0, 1.0);
         plot.max.y - t * plot.height()
     };
 
@@ -528,8 +529,8 @@ pub fn draw_sdr_view(
         }
     }
 
-    // Horizontal dBm grid lines
-    for dbm in [-30, -50, -70, -90] {
+    // Horizontal dBm grid lines (-50, -60, -70, -80, -90 dBm)
+    for dbm in [-50, -60, -70, -80, -90] {
         let y = dbm_to_y(dbm as f32);
         painter.line_segment(
             [Pos2::new(plot.min.x, y), Pos2::new(plot.max.x, y)],
@@ -638,9 +639,9 @@ pub fn draw_sdr_view(
         ));
     }
 
-    // Subtle top-right trace legend (includes BLE39 RMS power).
+    // Subtle trace legend positioned cleanly clear of BLE39 (2480 MHz).
     painter.text(
-        Pos2::new(plot.max.x - 6.0, plot.min.y + 4.0),
+        Pos2::new(plot.max.x - 42.0, plot.min.y + 4.0),
         Align2::RIGHT_TOP,
         if sdr_ui.show_peak_hold {
             format!("━ RMS Avg ({} sweeps)   ━ Peak   • Burst   BLE39: {ble39_dbm:.0} dBm", win_sweeps)
