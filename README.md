@@ -5,7 +5,7 @@ BOOT button, Wi-Fi, microSD slot inside the USB-A plug). This directory is the
 west manifest repo; the workspace root is its parent.
 
 > **New to RF or this tool?** Start with our beginner-friendly learning guides:
-> - **[Interactive RF & Wireless PHY Lab Webpage](docs/index.html)** — Open directly in any browser (zero server needed!) for live interactive 2.4 GHz spectrum, Wi-Fi QAM / BLE GFSK, and Distance Radar simulators + a saveable 6-mission lab logbook!
+> - **[Interactive RF & Wireless PHY Lab Webpage](docs/index.html)** — Open directly in any browser (zero server needed!) or host live via GitHub Pages (**Settings → Pages → Deploy from branch `main` / `/docs`**) for live interactive 2.4 GHz spectrum, Wi-Fi QAM / BLE GFSK, and Distance Radar simulators + a saveable lab logbook!
 > - **[T-Dongle S3 RF Explorer's Guide](docs/EXPLORER_GUIDE.md)** — Illustrated Markdown guide to the dongle, Rust GUI, all 8 modes, and 5 quick missions.
 > - **[Intro to RF, Wi-Fi & Bluetooth Physical Layers (Hands-On Lab)](docs/RF_PHY_LAB.md)** — Illustrated Markdown deep-dive into 2.4 GHz spectrum, Wi-Fi OFDM vs. BLE GFSK, coexistence, multipath, and 6 interactive lab activities!
 
