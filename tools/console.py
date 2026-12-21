@@ -109,7 +109,65 @@ def format_wifi_scan(aps: list) -> str:
             f"{s} ({len(v)} APs on ch {sorted({a.channel for a in v})})"
             for s, v in list(multi.items())[:4]
         )
-        lines.append(f"  * Multi-BSSID / mesh SSIDs detected: {summary}")
+        lines.append(f"  * Multi-AP / mesh SSIDs detected: {summary}")
+
+    # Group virtual BSSIDs sharing a single physical 2.4 GHz radio on the same channel.
+    def _parse_mac(bssid: str) -> tuple[int, ...] | None:
+        parts = bssid.split(":")
+        if len(parts) != 6:
+            return None
+        try:
+            return tuple(int(p, 16) for p in parts)
+        except ValueError:
+            return None
+
+    def _same_radio(a_ch: int, a: tuple[int, ...], b_ch: int, b: tuple[int, ...]) -> bool:
+        if a_ch != b_ch:
+            return False
+        if a[:5] == b[:5] and (a[5] & 0xF0) == (b[5] & 0xF0):
+            return True
+        if a[1:6] == b[1:6] and (a[0] & 0x01) == (b[0] & 0x01):
+            return True
+        if (a[0] & 0xFD) == (b[0] & 0xFD) and a[1:5] == b[1:5] and (a[5] & 0xF0) == (b[5] & 0xF0):
+            return True
+        return False
+
+    macs = [_parse_mac(ap.bssid) for ap in aps]
+    parent = list(range(len(aps)))
+
+    def _find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(aps)):
+        if macs[i] is None:
+            continue
+        for j in range(i + 1, len(aps)):
+            if macs[j] is None:
+                continue
+            if _same_radio(aps[i].channel, macs[i], aps[j].channel, macs[j]):
+                ri, rj = _find(i), _find(j)
+                if ri != rj:
+                    parent[rj] = ri
+
+    radio_groups: dict[int, list] = defaultdict(list)
+    for i, ap in enumerate(aps):
+        radio_groups[_find(i)].append(ap)
+
+    lines.append(
+        f"  * Physical radios detected: {len(aps)} virtual BSSID(s) across {len(radio_groups)} physical radio(s)."
+    )
+    for grp in sorted(radio_groups.values(), key=lambda g: len(g), reverse=True):
+        if len(grp) >= 4:
+            est_pct = round(len(grp) * 2.7)
+            names = [("<hidden>" if a.hidden or not a.ssid else a.ssid) for a in grp[:5]]
+            more = ", ..." if len(grp) > 5 else ""
+            lines.append(
+                f"  * High SSID beacon overhead ({len(grp)} SSIDs on 1 radio, Ch {grp[0].channel}, "
+                f"~{est_pct}% idle airtime): {', '.join(names)}{more}"
+            )
 
     if weak_sec:
         examples = ", ".join(f"{n} [{sec}]" for n, sec in weak_sec[:4])

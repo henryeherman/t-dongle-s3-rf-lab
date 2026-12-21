@@ -10,6 +10,7 @@ use crate::worker::{SharedState, UiCommand, WorkerHandle};
 
 pub struct ViewUiState {
     pub ap_filter: String,
+    pub group_by_radio: bool,
     pub ble_filter: String,
     pub dist_kind: DistanceTargetKind,
     pub dist_env: DistanceEnv,
@@ -24,6 +25,7 @@ impl Default for ViewUiState {
     fn default() -> Self {
         Self {
             ap_filter: String::new(),
+            group_by_radio: true,
             ble_filter: String::new(),
             dist_kind: DistanceTargetKind::Auto,
             dist_env: DistanceEnv::Indoor,
@@ -103,7 +105,7 @@ pub fn draw_hd_view(
         DisplayView::Overview => draw_hd_overview(ui, st),
         DisplayView::Channels => draw_hd_channels(ui, st, worker),
         DisplayView::Waterfall => draw_hd_waterfall(ui, ctx, st, ui_state, worker),
-        DisplayView::Aps => draw_hd_aps(ui, st, ui_state, worker),
+        DisplayView::Aps => jump_to = draw_hd_aps(ui, st, ui_state, worker),
         DisplayView::Link => draw_hd_link(ui, st, worker),
         DisplayView::Distance => draw_hd_distance(ui, st, ui_state, worker, time_s),
         DisplayView::Ble => jump_to = draw_hd_ble(ui, st, ui_state, worker),
@@ -578,6 +580,37 @@ fn draw_hd_channels(ui: &mut egui::Ui, st: &SharedState, worker: &WorkerHandle) 
             );
         }
     });
+
+    // Also surface any multi-SSID beacon overhead diagnostic detected from cached APs.
+    if !st.aps.is_empty() {
+        let high_overhead: Vec<_> = group_physical_radios(&st.aps)
+            .into_iter()
+            .filter(|g| g.aps.len() >= 4)
+            .collect();
+        if !high_overhead.is_empty() {
+            ui.add_space(4.0);
+            for g in &high_overhead {
+                let airtime = (g.aps.len() as f32 * 2.7).round() as u32;
+                let col = if g.aps.len() >= 6 {
+                    Color32::from_rgb(248, 113, 113)
+                } else {
+                    Color32::from_rgb(250, 204, 21)
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "⚠ High SSID beacon overhead: {} SSIDs on 1 physical radio (Ch {}, {} — ~{}% idle airtime)",
+                        g.aps.len(),
+                        g.channel,
+                        g.radio_label,
+                        airtime
+                    ))
+                    .small()
+                    .strong()
+                    .color(col),
+                );
+            }
+        }
+    }
     ui.add_space(8.0);
 
     card_frame().show(ui, |ui| {
@@ -875,93 +908,393 @@ fn draw_hd_waterfall(
 }
 
 // ---------------------------------------------------------------------------
-// 5. HD Wi-Fi APs Table View
+// 5. HD Wi-Fi APs Table View + Physical-Radio Multi-BSSID Grouping
 // ---------------------------------------------------------------------------
+
+pub struct PhysicalRadioGroup<'a> {
+    pub channel: u32,
+    pub radio_label: String,
+    pub peak_rssi: i32,
+    pub aps: Vec<&'a ApInfo>,
+}
+
+pub fn parse_mac(bssid: &str) -> Option<[u8; 6]> {
+    let mut out = [0u8; 6];
+    let mut parts = bssid.split(':');
+    for slot in &mut out {
+        let hex = parts.next()?;
+        if hex.len() != 2 {
+            return None;
+        }
+        *slot = u8::from_str_radix(hex, 16).ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Returns true when two BSSIDs on the same channel belong to the same physical
+/// 2.4 GHz radio (matching real-world vendor virtual-BSSID allocation patterns).
+pub fn same_physical_radio(a_ch: u32, a: [u8; 6], b_ch: u32, b: [u8; 6]) -> bool {
+    if a_ch != b_ch {
+        return false;
+    }
+    // Pattern 1: Same first 5 octets + same upper nibble on last octet (e.g. AA:BB:CC:DD:EE:4x).
+    if a[..5] == b[..5] && (a[5] & 0xF0) == (b[5] & 0xF0) {
+        return true;
+    }
+    // Pattern 2: Same trailing 5 octets; only first octet local-admin/VAP nibble varies
+    // (Qualcomm/Broadcom/Eero/Ubiquiti virtual APs, e.g. 00:11:22:33:44:55 & 06:11:22:33:44:55).
+    if a[1..6] == b[1..6] && (a[0] & 0x01) == (b[0] & 0x01) {
+        return true;
+    }
+    // Pattern 3: Primary VAP is global-admin and guest/IoT VAPs flip local-admin bit (0x02)
+    // while stepping the last nibble on the same middle 4 octets.
+    if (a[0] & 0xFD) == (b[0] & 0xFD) && a[1..5] == b[1..5] && (a[5] & 0xF0) == (b[5] & 0xF0) {
+        return true;
+    }
+    false
+}
+
+/// Groups virtual BSSIDs sharing one physical radio on the same channel.
+pub fn group_physical_radios<'a>(aps: &'a [ApInfo]) -> Vec<PhysicalRadioGroup<'a>> {
+    let n = aps.len();
+    let macs: Vec<Option<[u8; 6]>> = aps.iter().map(|a| parse_mac(&a.bssid)).collect();
+    let mut parent: Vec<usize> = (0..n).collect();
+
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+
+    for i in 0..n {
+        let Some(ma) = macs[i] else { continue };
+        for j in (i + 1)..n {
+            let Some(mb) = macs[j] else { continue };
+            if same_physical_radio(aps[i].channel, ma, aps[j].channel, mb) {
+                let ri = find(&mut parent, i);
+                let rj = find(&mut parent, j);
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+
+    let mut buckets: std::collections::BTreeMap<usize, Vec<&'a ApInfo>> =
+        std::collections::BTreeMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        buckets.entry(r).or_default().push(&aps[i]);
+    }
+
+    let mut groups: Vec<PhysicalRadioGroup<'a>> = buckets
+        .into_values()
+        .map(|mut members| {
+            members.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+            let ch = members[0].channel;
+            let peak_rssi = members[0].rssi;
+            let radio_label = if members.len() == 1 {
+                members[0].bssid.clone()
+            } else if let (Some(m0), Some(m1)) =
+                (parse_mac(&members[0].bssid), parse_mac(&members[1].bssid))
+            {
+                if m0[1..6] == m1[1..6] {
+                    format!(
+                        "*:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                        m0[1], m0[2], m0[3], m0[4], m0[5]
+                    )
+                } else {
+                    format!(
+                        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:x}*",
+                        m0[0] & 0xFD,
+                        m0[1],
+                        m0[2],
+                        m0[3],
+                        m0[4],
+                        m0[5] >> 4
+                    )
+                }
+            } else {
+                members[0].bssid.clone()
+            };
+            PhysicalRadioGroup {
+                channel: ch,
+                radio_label,
+                peak_rssi,
+                aps: members,
+            }
+        })
+        .collect();
+
+    groups.sort_by(|a, b| b.peak_rssi.cmp(&a.peak_rssi).then(b.aps.len().cmp(&a.aps.len())));
+    groups
+}
 
 fn draw_hd_aps(
     ui: &mut egui::Ui,
     st: &SharedState,
     ui_state: &mut ViewUiState,
     worker: &WorkerHandle,
-) {
+) -> Option<DisplayView> {
+    let mut jump_to = None;
+    let groups = group_physical_radios(&st.aps);
+    let phys_count = groups.len();
+
     ui.horizontal(|ui| {
-        ui.heading(RichText::new(format!("Nearby Wi-Fi Access Points ({})", st.aps.len())).size(22.0));
+        let title = if st.aps.is_empty() {
+            "Nearby Wi-Fi Access Points (0)".to_string()
+        } else {
+            format!(
+                "Nearby Wi-Fi Access Points ({} SSIDs on {} physical radios)",
+                st.aps.len(),
+                phys_count
+            )
+        };
+        ui.heading(RichText::new(title).size(20.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Scan Wi-Fi").clicked() {
                 worker.send(UiCommand::ScanWifi);
             }
+            ui.checkbox(&mut ui_state.group_by_radio, "Group by Radio");
             ui.add(
                 egui::TextEdit::singleline(&mut ui_state.ap_filter)
                     .hint_text("Filter SSID / BSSID...")
-                    .desired_width(180.0),
+                    .desired_width(160.0),
             );
         });
     });
-    ui.add_space(8.0);
+    ui.add_space(6.0);
 
     if st.aps.is_empty() {
         card_frame().show(ui, |ui| {
             ui.label("No APs scanned yet in this GUI session — click 'Scan Wi-Fi' to pull the full 48-AP list.");
         });
-        return;
+        return None;
+    }
+
+    // Diagnostic tip banner whenever any physical radio broadcasts >= 4 virtual SSIDs!
+    let heavy_radios: Vec<&PhysicalRadioGroup> =
+        groups.iter().filter(|g| g.aps.len() >= 4).collect();
+    if !heavy_radios.is_empty() {
+        let worst = heavy_radios.iter().map(|g| g.aps.len()).max().unwrap_or(4);
+        let accent = if worst >= 6 {
+            Color32::from_rgb(248, 113, 113)
+        } else {
+            Color32::from_rgb(250, 204, 21)
+        };
+        egui::Frame::new()
+            .fill(accent.linear_multiply(0.12))
+            .stroke(Stroke::new(1.0_f32, accent))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                for g in &heavy_radios {
+                    let est_airtime = (g.aps.len() as f32 * 2.7).round() as u32;
+                    let sample_ssids: Vec<&str> = g
+                        .aps
+                        .iter()
+                        .take(4)
+                        .map(|a| {
+                            if a.hidden || a.ssid.is_empty() {
+                                "<hidden>"
+                            } else {
+                                a.ssid.as_str()
+                            }
+                        })
+                        .collect();
+                    ui.label(
+                        RichText::new(format!(
+                            "⚠ High SSID beacon overhead ({} SSIDs on 1 physical radio • Ch {} • {} • ~{}% idle airtime)",
+                            g.aps.len(),
+                            g.channel,
+                            g.radio_label,
+                            est_airtime
+                        ))
+                        .strong()
+                        .color(accent),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "   SSIDs: {}{} — Each 2.4 GHz SSID sends ~10 beacons/s at legacy 1 Mbps; consolidating unused SSIDs speeds up Ch {}.",
+                            sample_ssids.join(", "),
+                            if g.aps.len() > 4 { ", ..." } else { "" },
+                            g.channel
+                        ))
+                        .small()
+                        .weak(),
+                    );
+                }
+            });
+        ui.add_space(8.0);
     }
 
     let filter_lc = ui_state.ap_filter.to_lowercase();
-    card_frame().show(ui, |ui| {
-        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-            egui::Grid::new("aps_table")
-                .num_columns(7)
-                .striped(true)
-                .spacing([14.0, 6.0])
-                .show(ui, |ui| {
-                    for h in ["SSID", "Ch", "Signal", "RSSI", "BSSID", "Security", "Radar"] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
 
-                    for ap in &st.aps {
+    if ui_state.group_by_radio {
+        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+            for (g_idx, g) in groups.iter().enumerate() {
+                let matching: Vec<&ApInfo> = g
+                    .aps
+                    .iter()
+                    .copied()
+                    .filter(|ap| {
                         let name = if ap.hidden || ap.ssid.is_empty() {
                             "<hidden>"
                         } else {
                             ap.ssid.as_str()
                         };
-                        if !filter_lc.is_empty()
-                            && !name.to_lowercase().contains(&filter_lc)
-                            && !ap.bssid.to_lowercase().contains(&filter_lc)
-                        {
-                            continue;
-                        }
-                        ui.strong(name);
-                        ui.label(format!("{}", ap.channel));
-                        draw_rssi_bar(ui, ap.rssi, 70.0);
+                        filter_lc.is_empty()
+                            || name.to_lowercase().contains(&filter_lc)
+                            || ap.bssid.to_lowercase().contains(&filter_lc)
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+
+                card_frame().show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(format!("Radio #{}  •  Ch {}", g_idx + 1, g.channel));
+                        ui.label(RichText::new(&g.radio_label).monospace().small().weak());
+                        ui.separator();
                         ui.label(
-                            RichText::new(format!("{} dBm", ap.rssi))
+                            RichText::new(format!("Peak {} dBm", g.peak_rssi))
                                 .monospace()
-                                .color(rssi_color(ap.rssi)),
+                                .color(rssi_color(g.peak_rssi)),
                         );
-                        ui.label(RichText::new(&ap.bssid).monospace().small().weak());
-                        ui.label(RichText::new(&ap.security).small());
-                        if ui.small_button("Track").clicked() {
-                            let target = if !ap.ssid.is_empty() {
-                                ap.ssid.clone()
-                            } else {
-                                ap.bssid.clone()
-                            };
-                            ui_state.dist_kind = DistanceTargetKind::Wifi;
-                            ui_state.dist_target = target.clone();
-                            worker.send(UiCommand::SetDistanceConfig {
-                                kind: DistanceTargetKind::Wifi,
-                                target,
-                                env: ui_state.dist_env,
-                                tx_power_1m_dbm: ui_state.dist_tx_p1m,
-                            });
-                            worker.send(UiCommand::SetView(DisplayView::Distance));
+                        ui.separator();
+                        let badge_col = if g.aps.len() >= 6 {
+                            Color32::from_rgb(248, 113, 113)
+                        } else if g.aps.len() >= 4 {
+                            Color32::from_rgb(250, 204, 21)
+                        } else if g.aps.len() > 1 {
+                            Color32::from_rgb(56, 189, 248)
+                        } else {
+                            Color32::from_rgb(148, 163, 184)
+                        };
+                        let badge_txt = if g.aps.len() >= 4 {
+                            format!(
+                                "{} virtual SSIDs • HIGH BEACON OVERHEAD (~{}% airtime)",
+                                g.aps.len(),
+                                (g.aps.len() as f32 * 2.7).round() as u32
+                            )
+                        } else if g.aps.len() > 1 {
+                            format!("{} virtual SSIDs on 1 radio", g.aps.len())
+                        } else {
+                            "1 SSID".to_string()
+                        };
+                        ui.label(RichText::new(badge_txt).small().strong().color(badge_col));
+                    });
+
+                    ui.add_space(4.0);
+                    egui::Grid::new(format!("radio_grp_{g_idx}"))
+                        .num_columns(6)
+                        .striped(true)
+                        .spacing([14.0, 5.0])
+                        .show(ui, |ui| {
+                            for ap in matching {
+                                let name = if ap.hidden || ap.ssid.is_empty() {
+                                    "<hidden>"
+                                } else {
+                                    ap.ssid.as_str()
+                                };
+                                ui.strong(name);
+                                draw_rssi_bar(ui, ap.rssi, 68.0);
+                                ui.label(
+                                    RichText::new(format!("{} dBm", ap.rssi))
+                                        .monospace()
+                                        .color(rssi_color(ap.rssi)),
+                                );
+                                ui.label(RichText::new(&ap.bssid).monospace().small().weak());
+                                ui.label(RichText::new(&ap.security).small());
+                                if ui.small_button("Track").clicked() {
+                                    let target = if !ap.ssid.is_empty() {
+                                        ap.ssid.clone()
+                                    } else {
+                                        ap.bssid.clone()
+                                    };
+                                    ui_state.dist_kind = DistanceTargetKind::Wifi;
+                                    ui_state.dist_target = target.clone();
+                                    worker.send(UiCommand::SetDistanceConfig {
+                                        kind: DistanceTargetKind::Wifi,
+                                        target,
+                                        env: ui_state.dist_env,
+                                        tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                                    });
+                                    worker.send(UiCommand::SetView(DisplayView::Distance));
+                                    jump_to = Some(DisplayView::Distance);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+                ui.add_space(6.0);
+            }
+        });
+    } else {
+        card_frame().show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                egui::Grid::new("aps_table")
+                    .num_columns(7)
+                    .striped(true)
+                    .spacing([14.0, 6.0])
+                    .show(ui, |ui| {
+                        for h in ["SSID", "Ch", "Signal", "RSSI", "BSSID", "Security", "Radar"] {
+                            ui.strong(h);
                         }
                         ui.end_row();
-                    }
-                });
+
+                        for ap in &st.aps {
+                            let name = if ap.hidden || ap.ssid.is_empty() {
+                                "<hidden>"
+                            } else {
+                                ap.ssid.as_str()
+                            };
+                            if !filter_lc.is_empty()
+                                && !name.to_lowercase().contains(&filter_lc)
+                                && !ap.bssid.to_lowercase().contains(&filter_lc)
+                            {
+                                continue;
+                            }
+                            ui.strong(name);
+                            ui.label(format!("{}", ap.channel));
+                            draw_rssi_bar(ui, ap.rssi, 70.0);
+                            ui.label(
+                                RichText::new(format!("{} dBm", ap.rssi))
+                                    .monospace()
+                                    .color(rssi_color(ap.rssi)),
+                            );
+                            ui.label(RichText::new(&ap.bssid).monospace().small().weak());
+                            ui.label(RichText::new(&ap.security).small());
+                            if ui.small_button("Track").clicked() {
+                                let target = if !ap.ssid.is_empty() {
+                                    ap.ssid.clone()
+                                } else {
+                                    ap.bssid.clone()
+                                };
+                                ui_state.dist_kind = DistanceTargetKind::Wifi;
+                                ui_state.dist_target = target.clone();
+                                worker.send(UiCommand::SetDistanceConfig {
+                                    kind: DistanceTargetKind::Wifi,
+                                    target,
+                                    env: ui_state.dist_env,
+                                    tx_power_1m_dbm: ui_state.dist_tx_p1m,
+                                });
+                                worker.send(UiCommand::SetView(DisplayView::Distance));
+                                jump_to = Some(DisplayView::Distance);
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
         });
-    });
+    }
+    jump_to
 }
 
 // ---------------------------------------------------------------------------
@@ -1762,4 +2095,50 @@ fn draw_hd_ble(
         });
     });
     jump_to
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_ap(ssid: &str, bssid: &str, ch: u32, rssi: i32) -> ApInfo {
+        ApInfo {
+            ssid: ssid.to_string(),
+            bssid: bssid.to_string(),
+            channel: ch,
+            rssi,
+            security: "WPA2-PSK".to_string(),
+            mfp: "Optional".to_string(),
+            hidden: ssid.is_empty(),
+        }
+    }
+
+    #[test]
+    fn groups_virtual_bssids_across_vendor_patterns() {
+        let aps = vec![
+            // Pattern 1: sequential last nibble on Ch 6 (4 virtual SSIDs on 1 radio)
+            mk_ap("HomeMain", "aa:bb:cc:dd:ee:40", 6, -48),
+            mk_ap("HomeIoT", "aa:bb:cc:dd:ee:41", 6, -49),
+            mk_ap("HomeGuest", "aa:bb:cc:dd:ee:42", 6, -50),
+            mk_ap("", "aa:bb:cc:dd:ee:43", 6, -51),
+            // Pattern 2: same trailing 5 octets, first octet local-admin nibble differs (Ch 11)
+            mk_ap("MeshA", "10:22:33:44:55:66", 11, -60),
+            mk_ap("MeshGuest", "12:22:33:44:55:66", 11, -61),
+            mk_ap("MeshBackhaul", "16:22:33:44:55:66", 11, -62),
+            // Different channel -> must NOT merge with Ch 6 radio
+            mk_ap("OtherCh", "aa:bb:cc:dd:ee:44", 1, -55),
+            // Completely unrelated AP on Ch 6
+            mk_ap("Neighbor", "de:ad:be:ef:00:01", 6, -75),
+        ];
+
+        let groups = group_physical_radios(&aps);
+        assert_eq!(groups.len(), 4);
+        assert_eq!(groups[0].aps.len(), 4);
+        assert_eq!(groups[0].channel, 6);
+        assert_eq!(groups[1].aps.len(), 1);
+        assert_eq!(groups[1].channel, 1);
+        assert_eq!(groups[2].aps.len(), 3);
+        assert_eq!(groups[2].channel, 11);
+        assert_eq!(groups[3].aps.len(), 1);
+    }
 }
