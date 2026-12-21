@@ -30,9 +30,11 @@ impl SdrPalette {
         }
     }
 
-    pub fn color_rgb(self, dbm: i8) -> [u8; 3] {
-        // Map -96 dBm .. -44 dBm -> 0.0 .. 1.0
-        let t = ((dbm as f32 + 96.0) / 52.0).clamp(0.0, 1.0);
+    pub fn color_rgb(self, dbm: i8, floor_dbm: i8) -> [u8; 3] {
+        // High-contrast 34 dB window anchored to the live noise floor
+        // (floor - 2 dBm -> floor + 32 dBm) so +10..+25 dB Wi-Fi/BLE bursts pop vividly.
+        let lo = (floor_dbm as f32 - 2.0).clamp(-98.0, -70.0);
+        let t = ((dbm as f32 - lo) / 34.0).clamp(0.0, 1.0);
         match self {
             SdrPalette::Inferno => {
                 // Dark indigo -> purple -> crimson -> orange -> bright yellow
@@ -68,8 +70,8 @@ impl SdrPalette {
         }
     }
 
-    pub fn color32(self, dbm: i8) -> Color32 {
-        let [r, g, b] = self.color_rgb(dbm);
+    pub fn color32(self, dbm: i8, floor_dbm: i8) -> Color32 {
+        let [r, g, b] = self.color_rgb(dbm, floor_dbm);
         Color32::from_rgb(r, g, b)
     }
 }
@@ -418,7 +420,7 @@ pub fn draw_sdr_view(
         live_pts.push(Pos2::new(x, y));
         peak_pts.push(Pos2::new(x, py));
 
-        let c = sdr_ui.palette.color32(sdr.bins[i]);
+        let c = sdr_ui.palette.color32(sdr.bins[i], sdr.floor_dbm);
         let fill = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 155);
         let bar = Rect::from_min_max(
             Pos2::new((x - bin_w * 0.45).max(plot.min.x), y),
@@ -505,7 +507,7 @@ pub fn draw_sdr_view(
             let row = sdr.waterfall.get(row_idx);
             for x in 0..SDR_NUM_BINS {
                 let dbm = row.map(|r| r[x]).unwrap_or(-100);
-                let [r, g, b] = sdr_ui.palette.color_rgb(dbm);
+                let [r, g, b] = sdr_ui.palette.color_rgb(dbm, sdr.floor_dbm);
                 let o = (row_idx * SDR_NUM_BINS + x) * 4;
                 rgba[o] = r;
                 rgba[o + 1] = g;
