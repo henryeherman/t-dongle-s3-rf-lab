@@ -496,14 +496,22 @@ export class TDongleWebSerial {
     }
     const opts = anyPort ? {} : { filters: [{ usbVendorId: 0x303a }, { usbVendorId: 0x2fe3 }] };
     this.port = await navigator.serial.requestPort(opts);
-    await this.port.open({ baudRate: 115200 });
+    // Only open if not already open (e.g. after a firmware reboot where Chrome
+    // kept the SerialPort handle open).
+    if (!this.port.readable || !this.port.writable) {
+      try {
+        await this.port.open({ baudRate: 115200 });
+      } catch (err) {
+        if (!String(err).includes("already open")) throw err;
+      }
+    }
     this.writer = this.port.writable.getWriter();
     this.reader = this.port.readable.getReader();
     this.running = true;
     this.sdrBuf = [];
     this.rawProbeBuf = [];
 
-    this._readLoop();
+    this._readLoopPromise = this._readLoop();
 
     // 1. Probe SDR Mode first (harmless 'qp' ping — ignored by RF Lab HDLC)
     this.probingSdr = true;
@@ -542,6 +550,15 @@ export class TDongleWebSerial {
       }
     } catch (_) {}
     try { if (this.reader) await this.reader.cancel(); } catch (_) {}
+    if (this._readLoopPromise) {
+      try {
+        await Promise.race([
+          this._readLoopPromise,
+          new Promise((r) => setTimeout(r, 400)),
+        ]);
+      } catch (_) {}
+      this._readLoopPromise = null;
+    }
     try { if (this.reader) this.reader.releaseLock(); } catch (_) {}
     try { if (this.writer) this.writer.releaseLock(); } catch (_) {}
     try { if (this.port) await this.port.close(); } catch (_) {}
