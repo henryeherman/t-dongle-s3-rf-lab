@@ -174,7 +174,7 @@ Both `console.py` and `pytest` auto-detect the Espressif USB-Serial/JTAG port
 
 ## Pre-Built Studio Releases (macOS Apple Silicon, macOS Intel, Linux & Chromebook Web Serial)
 
-- **Chromebook / Chrome / Edge (Standalone Web Serial Studio):** Serve `web-studio/` locally via `./web-studio/serve.sh` (`http://localhost:8080`) or deploy `web-studio/` to any HTTPS static host.
+- **Chromebook / Chrome / Edge (Standalone Web Serial Studio):** Open [https://henryeherman.github.io/t-dongle-s3-rf-lab/studio/](https://henryeherman.github.io/t-dongle-s3-rf-lab/studio/) over HTTPS (deployed from `web-studio/`), or serve locally via `./web-studio/serve.sh`.
 - **macOS Apple Silicon (M1/M2/M3/M4):** `T-Dongle-S3-Studio-macos-arm64.zip` from [GitHub Releases](https://github.com/henryeherman/t-dongle-s3-rf-lab/releases)
 - **macOS Intel:** `T-Dongle-S3-Studio-macos-x86_64.zip`
 - **Linux x86_64:** `T-Dongle-S3-Studio-linux-x86_64.tar.gz`
