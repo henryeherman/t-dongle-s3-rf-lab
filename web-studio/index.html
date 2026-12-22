@@ -182,6 +182,24 @@
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: left; }
     th { color: var(--muted); }
+    .tab-doc {
+      margin-top: 12px;
+      padding: 11px 14px;
+      border-radius: 9px;
+      border-left: 3px solid var(--cyan);
+      background: rgba(56, 189, 248, 0.07);
+      font-size: 0.85rem;
+      color: #cbd5e1;
+      line-height: 1.55;
+    }
+    .tab-doc strong { color: #f8fafc; }
+    .tab-doc .try-it { color: var(--green); font-weight: 700; }
+    .track-btn {
+      padding: 3px 8px !important;
+      font-size: 0.76rem !important;
+      border-color: rgba(74, 222, 128, 0.45) !important;
+      color: var(--green) !important;
+    }
   </style>
 </head>
 <body>
@@ -257,6 +275,13 @@
       <canvas id="sdrSpecCanvas" width="1220" height="310"></canvas>
       <div style="height:8px;"></div>
       <canvas id="sdrWfCanvas" width="1220" height="290"></canvas>
+      <div class="tab-doc" style="border-left-color:var(--purple);background:rgba(192,132,252,0.08);">
+        <strong>📡 How SDR Spectrum Mode Works:</strong>
+        Unlike RF Lab (which decodes Wi-Fi/BLE packets), SDR Mode sweeps the ESP32-S3 radio directly across <strong>2402–2481 MHz</strong> (1 MHz/bin) and measures raw <code>I² + Q²</code> electromagnetic energy.
+        The <strong>cyan curve</strong> is a true linear-power (RMS) average over your selected sweep window; the <strong>gold line</strong> is Peak Hold; individual white dots are live packet bursts.
+        <br/><span class="try-it">Try this:</span> Stream a video on a <strong>2.4 GHz</strong> phone/hotspot or play Bluetooth audio next to the dongle, try <code>Power Avg Window = 25</code> or <code>60</code>, and lower <code>RX Gain</code> to <code>48 dB</code> if peaks flatten out!
+        <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/sdr.html" target="_blank">Read the full SDR Guide →</a>
+      </div>
     </div>
 
     <!-- =================================================================== -->
@@ -292,7 +317,15 @@
               <button id="btnLedPurple" class="ui-btn">Purple</button>
             </div>
             <hr style="border:0;border-top:1px solid var(--border);margin:10px 0;" />
-            <button id="btnEnterSdr" class="ui-btn purple" style="width:100%;">📡 Switch to SDR Spectrum Mode</button>
+            <h3 style="margin-bottom:6px;">microSD &amp; Device Modes</h3>
+            <div id="sdInfoLine" class="mono" style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">SD: checking...</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+              <button id="btnSdLog" class="ui-btn" style="font-size:0.78rem;">📝 Start CSV Log</button>
+              <button id="btnSdShot" class="ui-btn" style="font-size:0.78rem;">📷 Save BMP</button>
+              <button id="btnSdCfg" class="ui-btn" style="font-size:0.78rem;">💾 Save Config</button>
+            </div>
+            <button id="btnEnterSdr" class="ui-btn purple" style="width:100%;margin-bottom:6px;">📡 Switch to SDR Spectrum Mode</button>
+            <button id="btnUsbDrive" class="ui-btn" style="width:100%;">💾 Switch to USB Flash Drive Mode</button>
             <p id="rfNotice" style="font-size:0.8rem;color:var(--yellow);margin:6px 0 0;"></p>
           </div>
         </div>
@@ -306,6 +339,7 @@
               <button class="ui-btn view-btn" data-view="1">📊 Channels</button>
               <button class="ui-btn view-btn" data-view="6">🌊 Waterfall</button>
               <button class="ui-btn view-btn" data-view="2">📶 Wi-Fi APs</button>
+              <button class="ui-btn view-btn" data-view="3">🌐 Link &amp; LAN</button>
               <button class="ui-btn view-btn" data-view="7">📏 Distance</button>
               <button class="ui-btn view-btn" data-view="5">🔵 BLE 5</button>
               <button class="ui-btn view-btn" data-view="0">🧭 Overview</button>
@@ -327,6 +361,11 @@
                 </div>
                 <button id="btnStageBoop" class="ui-btn green" style="font-size:1rem;padding:10px 18px;">🐾 Boop Pet!</button>
               </div>
+              <div class="tab-doc">
+                <strong>🐾 How the RF Pet Works:</strong>
+                Your kitten or puppy reacts in real time to the invisible 2.4 GHz radio environment around the dongle — getting <code>excited</code> when lots of Wi-Fi/BLE devices are nearby, <code>sleepy</code> when the airwaves are quiet, and <code>booped</code> when you tap Boop! On the dongle LCD, <code>OFF:N</code> means <em>Offline (not joined to Wi-Fi) with N networks spotted</em>.
+                <br/><span class="try-it">Try this:</span> Click <strong>Boop Pet!</strong> or switch between Kitten and Puppy and watch the 160×80 hardware screen mirror react!
+              </div>
             </div>
 
             <!-- View 1: Channels Stage -->
@@ -334,6 +373,12 @@
               <canvas id="chCanvas" width="840" height="250"></canvas>
               <div id="chSummary" class="mono" style="font-size:0.84rem;color:var(--muted);margin-top:8px;">
                 Click "Scan Wi-Fi" to measure 2.4 GHz channel overlap.
+              </div>
+              <div class="tab-doc">
+                <strong>📊 How 2.4 GHz Channels Work:</strong>
+                Each Wi-Fi channel is <strong>20 MHz wide</strong> (4 channels wide!), so only <strong>Ch 1, Ch 6, and Ch 11</strong> don't overlap each other. Taller bars mean heavier congestion/overlap; the <span style="color:var(--green);font-weight:700;">green bar</span> is the quietest recommended channel.
+                <br/><span class="try-it">Try this:</span> Click <strong>Scan Wi-Fi</strong> — are any neighbor routers sitting on Ch 3 or Ch 8 (overlapping two clean channels at once)?
+                <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/#spectrum" target="_blank">Learn more in RF Lab Docs →</a>
               </div>
             </div>
 
@@ -343,25 +388,75 @@
               <div class="mono" style="font-size:0.82rem;color:var(--muted);margin-top:8px;">
                 13-channel 2.4 GHz Wi-Fi overlap waterfall (refreshes every ~3s or on Scan Wi-Fi).
               </div>
+              <div class="tab-doc">
+                <strong>🌊 How the Wi-Fi Waterfall Works:</strong>
+                Each horizontal row is one snapshot of 2.4 GHz channel congestion scrolling downward over time (newest at top, oldest at bottom). Bright red/orange columns show persistently busy channels; dark blue columns are open air.
+                <br/><span class="try-it">Try this:</span> Want raw 1 MHz hardware radio waves (including BLE &amp; non-Wi-Fi interference)? Click <strong>📡 Switch to SDR Spectrum Mode</strong>!
+              </div>
             </div>
 
             <!-- View 2: Wi-Fi APs Stage -->
             <div id="stage-2" class="view-stage hidden">
               <div style="max-height:270px;overflow-y:auto;">
                 <table>
-                  <thead><tr><th>SSID</th><th>BSSID</th><th>Ch</th><th>RSSI</th><th>Security</th></tr></thead>
-                  <tbody id="apTable"><tr><td colspan="5" style="color:var(--muted);">Click "Scan Wi-Fi" to populate visible 2.4 GHz APs</td></tr></tbody>
+                  <thead><tr><th>SSID</th><th>BSSID</th><th>Ch</th><th>RSSI</th><th>Security</th><th>Hunt</th></tr></thead>
+                  <tbody id="apTable"><tr><td colspan="6" style="color:var(--muted);">Click "Scan Wi-Fi" to populate visible 2.4 GHz APs</td></tr></tbody>
                 </table>
+              </div>
+              <div class="tab-doc">
+                <strong>📶 How Wi-Fi RSSI &amp; Security Work:</strong>
+                Signal strength (<strong>RSSI</strong>) is measured in negative <code>dBm</code> — closer to <code>0</code> is stronger! <code>-45 dBm</code> is right next to a router, <code>-70 dBm</code> is solid, and <code>-85 dBm</code> is edge of range (every <strong>10 dB = 10× power</strong>).
+                <br/><span class="try-it">Try this:</span> Click <strong>🎯 Track</strong> next to any Wi-Fi network to lock the <strong>Distance Radar</strong> onto that exact router!
+                <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/symbols.html" target="_blank">How RSSI controls Wi-Fi speed →</a>
+              </div>
+            </div>
+
+            <!-- View 3: Link & LAN Stage -->
+            <div id="stage-3" class="view-stage hidden">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                <div id="linkBox" class="mono" style="font-size:0.88rem;color:#cbd5e1;">Checking Wi-Fi link...</div>
+                <button id="btnScanLan" class="ui-btn primary">🌐 Scan /24 LAN</button>
+              </div>
+              <div style="max-height:200px;overflow-y:auto;">
+                <table>
+                  <thead><tr><th>IP Address</th><th>MAC Address</th><th>Role</th><th>ICMP RTT</th></tr></thead>
+                  <tbody id="lanTable"><tr><td colspan="4" style="color:var(--muted);">Connect the dongle to Wi-Fi (via Zephyr Shell below), then click Scan /24 LAN</td></tr></tbody>
+                </table>
+              </div>
+              <div class="tab-doc">
+                <strong>🌐 How Link Quality &amp; LAN Discovery Work:</strong>
+                When joined to a Wi-Fi network, the dongle measures live link RSSI, gateway ping round-trip time (RTT), and politely sweeps the local <code>/24</code> subnet using ICMP + ARP to map MAC addresses to IPv4 addresses (OSI Layer 2 → Layer 3).
+                <br/><span class="try-it">Try this:</span> Run <code>wifi connect -s "SSID" -p "PASS" -k 1</code> in the Zephyr Shell below, then click <strong>Scan /24 LAN</strong>!
+                <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/#appendix" target="_blank">Learn MAC, IP &amp; OSI Layers →</a>
               </div>
             </div>
 
             <!-- View 7: Distance Radar Stage -->
             <div id="stage-7" class="view-stage hidden">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;background:#0a101b;padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
+                <span style="font-size:0.8rem;color:var(--muted);font-weight:700;">Target:</span>
+                <button class="ui-btn dist-kind-btn active" data-kind="0">Auto</button>
+                <button class="ui-btn dist-kind-btn" data-kind="1">Wi-Fi</button>
+                <button class="ui-btn dist-kind-btn" data-kind="2">BLE</button>
+                <input id="distTargetInput" type="text" placeholder="Filter SSID / BLE name / MAC..." style="flex:1;min-width:150px;" />
+                <button id="btnDistApply" class="ui-btn green">🎯 Lock</button>
+                <button id="btnDistClear" class="ui-btn">Reset</button>
+                <span style="font-size:0.8rem;color:var(--muted);margin-left:4px;">Env:</span>
+                <button class="ui-btn dist-env-btn active" data-env="0">Indoor</button>
+                <button class="ui-btn dist-env-btn" data-env="1">Open</button>
+                <button class="ui-btn dist-env-btn" data-env="2">Dense</button>
+              </div>
               <div style="display:grid;grid-template-columns:260px 1fr;gap:16px;align-items:center;">
                 <canvas id="radarCanvas" width="260" height="240"></canvas>
-                <div id="distBox" class="mono" style="font-size:0.96rem;color:#cbd5e1;line-height:1.8;">
+                <div id="distBox" class="mono" style="font-size:0.94rem;color:#cbd5e1;line-height:1.8;">
                   Waiting for distance telemetry...
                 </div>
+              </div>
+              <div class="tab-doc">
+                <strong>📏 How Log-Distance Proximity Works ("Hot &amp; Cold" Game):</strong>
+                Radio power drops off with distance following <code>d = 10^((Tx₁m − RSSI) / (10·n))</code>, where <code>n</code> is the path-loss exponent (<code>2.0</code> open air, <code>2.7</code> indoor, <code>3.5</code> dense walls). Because walls, furniture, and human bodies absorb 2.4 GHz waves, it shows an honest <strong>min–max range band</strong> alongside the center estimate.
+                <br/><span class="try-it">Try this:</span> Click <strong>🎯 Track</strong> on any Wi-Fi AP or BLE device (earbuds, phone, smartwatch), then walk closer/farther or step behind a wall to watch the radar react!
+                <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/#distance" target="_blank">Explore Path-Loss Physics →</a>
               </div>
             </div>
 
@@ -369,20 +464,34 @@
             <div id="stage-5" class="view-stage hidden">
               <div style="max-height:270px;overflow-y:auto;">
                 <table>
-                  <thead><tr><th>Name</th><th>Vendor</th><th>Address</th><th>RSSI</th><th>Pkts</th></tr></thead>
-                  <tbody id="bleTable"><tr><td colspan="5" style="color:var(--muted);">Click "Scan BLE" to discover nearby Bluetooth 5 LE devices</td></tr></tbody>
+                  <thead><tr><th>Name</th><th>Vendor</th><th>Address</th><th>RSSI</th><th>Pkts</th><th>Hunt</th></tr></thead>
+                  <tbody id="bleTable"><tr><td colspan="6" style="color:var(--muted);">Click "Scan BLE" to discover nearby Bluetooth 5 LE devices</td></tr></tbody>
                 </table>
+              </div>
+              <div class="tab-doc">
+                <strong>🔵 How Passive BLE 5 Discovery Works:</strong>
+                Bluetooth Low Energy devices periodically broadcast tiny 1 MHz GFSK advertising packets on <strong>Ch 37 (2402), Ch 38 (2426), and Ch 39 (2480 MHz)</strong> — safely tucked between Wi-Fi channels! The dongle passively listens (never connects or transmits) and decodes vendor Company IDs and service UUIDs.
+                <br/><span class="try-it">Try this:</span> Click <strong>Scan BLE</strong>, then click <strong>🎯 Track</strong> on a nearby smartwatch, phone, or earbuds to play "Hot &amp; Cold" on the Distance Radar!
               </div>
             </div>
 
             <!-- View 0: Overview Stage -->
             <div id="stage-0" class="view-stage hidden">
               <div id="overviewBox" class="mono" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:0.88rem;"></div>
+              <div class="tab-doc">
+                <strong>🧭 System Overview:</strong>
+                Live health summary of your LilyGO T-Dongle S3 (ESP32-S3 dual-core LX7 running Zephyr RTOS + Pigweed HDLC RPC over USB-Serial/JTAG). Everything in RF Lab and SDR Mode is strictly <strong>read-only</strong>.
+                <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/#hardware" target="_blank">See the ESP32-S3 Hardware Block Diagram →</a>
+              </div>
             </div>
           </div>
 
           <div class="card">
-            <h3>Live Device Logs (HDLC)</h3>
+            <h3>Zephyr Shell &amp; Live Device Logs (HDLC)</h3>
+            <div style="display:flex;gap:6px;margin-bottom:8px;">
+              <input id="shellInput" type="text" placeholder="Run Zephyr shell command (e.g. wifi status, kernel uptime)..." style="flex:1;" />
+              <button id="btnShellRun" class="ui-btn primary">Run</button>
+            </div>
             <div id="logBox" class="log-box"></div>
           </div>
         </div>
@@ -660,9 +769,48 @@
     let lastStatus = null;
     let lastReport = null;
     let lastDist = null;
+    let lastStorage = null;
     let lastAps = [];
     let lastBle = [];
+    let distKind = 0; // 0=Auto, 1=Wi-Fi, 2=BLE
+    let distEnv = 0;  // 0=Indoor, 1=Open, 2=Dense
     const rfWaterfallRows = [];
+
+    function escHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function trackDevice(kind, target) {
+      distKind = kind;
+      $('distTargetInput').value = target;
+      document.querySelectorAll('.dist-kind-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.kind) === kind));
+      if (!client) return;
+      try {
+        await client.setDistanceConfig({ kind, target, env: distEnv, txPower1m: 0 });
+        await client.setView(7);
+        selectStage(7);
+        appendLog(`Distance locked onto ${kind === 2 ? 'BLE' : kind === 1 ? 'Wi-Fi' : 'Auto'}: ${target || '(strongest)'}`);
+      } catch (e) {
+        $('rfNotice').textContent = `Track failed: ${e.message}`;
+      }
+    }
+
+    function updateStorageUi(info) {
+      lastStorage = info;
+      if (!info) return;
+      $('sdInfoLine').textContent = info.mounted
+        ? `SD: ${info.freeMb}/${info.totalMb} MB free • ${info.loggingEnabled ? `Logging (${info.logEntries})` : 'Idle'}`
+        : 'SD: not mounted';
+      $('btnSdLog').textContent = info.loggingEnabled ? '⏹ Stop CSV Log' : '📝 Start CSV Log';
+      $('btnUsbDrive').textContent = info.usbDriveMode ? '↩ Exit USB Flash Drive Mode' : '💾 Switch to USB Flash Drive Mode';
+    }
+
+    function renderLinkQuality(lq) {
+      if (!lq) return;
+      $('linkBox').innerHTML = lq.connected
+        ? `Connected: <strong style="color:var(--green);">${escHtml(lq.ssid)}</strong> (Ch ${lq.channel}, ${lq.rssi} dBm) • IP: <code>${escHtml(lq.ipv4)}</code> • GW RTT: ${lq.gatewayRttMs >= 0 ? lq.gatewayRttMs + ' ms' : '--'}`
+        : `Not connected to Wi-Fi — use Zephyr Shell below: <code>wifi connect -s "SSID" -p "PASS" -k 1</code>`;
+    }
 
     function selectStage(viewId) {
       // Fallback Link(3) -> Overview(0) if pressed on dongle
@@ -798,12 +946,24 @@
           const dist = await client.getDistanceEstimate();
           lastDist = dist;
           if (dist.valid) {
+            const m = (dist.distanceCm / 100).toFixed(1);
+            const lo = (dist.minDistanceCm / 100).toFixed(1);
+            const hi = (dist.maxDistanceCm / 100).toFixed(1);
             $('distBox').innerHTML =
-              `Target: <strong style="color:#38bdf8;">${dist.targetLabel || dist.targetAddr}</strong> (${dist.isBle ? 'BLE' : 'Wi-Fi'})<br/>` +
-              `Distance: <strong style="color:#4ade80;font-size:1.45rem;">~${(dist.distanceCm / 100).toFixed(1)} m</strong><br/>` +
-              `RSSI: ${dist.rssiRaw} dBm • Zone: ${dist.zone} • Trend: ${dist.trend}`;
+              `Target: <strong style="color:#38bdf8;">${escHtml(dist.targetLabel || dist.targetAddr)}</strong> (${dist.isBle ? 'BLE' : 'Wi-Fi'})<br/>` +
+              `Distance: <strong style="color:#4ade80;font-size:1.5rem;">~${m} m</strong> <span style="color:var(--muted);font-size:0.85rem;">(range ${lo}–${hi} m)</span><br/>` +
+              `RSSI: ${dist.rssiRaw} dBm (EMA ${(dist.rssiEmaX10 / 10).toFixed(1)}) • Zone: <strong>${escHtml(dist.zone)}</strong> • Trend: ${escHtml(dist.trend)}<br/>` +
+              `<span style="font-size:0.8rem;color:var(--muted);">Env: ${escHtml(dist.env)} (n=${(dist.pathLossNX10 / 10).toFixed(1)}) • Tx@1m: ${dist.txPower1mDbm} dBm • Samples: ${dist.samples}</span>`;
+          } else {
+            $('distBox').innerHTML = `<span style="color:var(--muted);">Searching for target... (click 🎯 Track on any Wi-Fi AP or BLE device, or press Reset for Auto)</span>`;
           }
           if (activeView === 7) drawDistanceRadar(dist);
+        }
+        if (activeView === 3 && pollTickCount % 3 === 0) {
+          client.getLinkQuality().then(renderLinkQuality).catch(() => {});
+        }
+        if (pollTickCount === 1 || pollTickCount % 5 === 0) {
+          client.getStorageInfo().then(updateStorageUi).catch(() => {});
         }
         if ((activeView === 1 || activeView === 6) && pollTickCount % 4 === 0) {
           const rep = await client.getChannelReport();
@@ -911,6 +1071,7 @@
       client?.setView(v).catch(() => {});
       if (v === 1 || v === 6) client?.getChannelReport().then(drawChannelReport).catch(() => {});
       if (v === 2 && lastAps.length === 0) $('btnScanWifi').click();
+      if (v === 3) client?.getLinkQuality().then(renderLinkQuality).catch(() => {});
       if (v === 5 && lastBle.length === 0) $('btnScanBle').click();
     }));
     $('btnKitten').addEventListener('click', () => { currentSpecies = 0; client?.setPet(0, true); });
@@ -921,6 +1082,84 @@
     $('btnLedRainbow').addEventListener('click', () => client?.setLed(false, 0, 0, 0));
     $('btnLedCyan').addEventListener('click', () => client?.setLed(true, 0, 200, 255));
     $('btnLedPurple').addEventListener('click', () => client?.setLed(true, 180, 60, 255));
+
+    // Distance Target & Environment controls
+    document.querySelectorAll('.dist-kind-btn').forEach((b) => b.addEventListener('click', () => {
+      distKind = Number(b.dataset.kind);
+      document.querySelectorAll('.dist-kind-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+    }));
+    document.querySelectorAll('.dist-env-btn').forEach((b) => b.addEventListener('click', () => {
+      distEnv = Number(b.dataset.env);
+      document.querySelectorAll('.dist-env-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      client?.setDistanceConfig({ kind: distKind, target: $('distTargetInput').value.trim(), env: distEnv }).catch(() => {});
+    }));
+    $('btnDistApply').addEventListener('click', () => trackDevice(distKind, $('distTargetInput').value.trim()));
+    $('btnDistClear').addEventListener('click', () => trackDevice(0, ''));
+
+    // microSD & USB Drive Mode controls
+    $('btnSdLog').addEventListener('click', async () => {
+      if (!client) return;
+      try {
+        const next = !(lastStorage && lastStorage.loggingEnabled);
+        updateStorageUi(await client.sdSetLogging(next, 15));
+      } catch (e) { $('rfNotice').textContent = `Log toggle failed: ${e.message}`; }
+    });
+    $('btnSdShot').addEventListener('click', async () => {
+      if (!client) return;
+      try {
+        const r = await client.sdSaveScreenshot();
+        $('rfNotice').textContent = r.ok ? `Saved /SD:/${r.path}` : (r.error || 'Screenshot failed');
+      } catch (e) { $('rfNotice').textContent = `Screenshot failed: ${e.message}`; }
+    });
+    $('btnSdCfg').addEventListener('click', async () => {
+      if (!client) return;
+      try {
+        const r = await client.sdSaveConfig();
+        $('rfNotice').textContent = r.message || (r.ok ? 'Saved config.ini' : 'Save failed');
+      } catch (e) { $('rfNotice').textContent = `Save failed: ${e.message}`; }
+    });
+    $('btnUsbDrive').addEventListener('click', async () => {
+      if (!client) return;
+      try {
+        const inUsb = lastStorage && lastStorage.usbDriveMode;
+        const r = inUsb ? await client.exitUsbDriveMode() : await client.enterUsbDriveMode();
+        if (r.ok) {
+          await client.disconnect();
+          setUiDisconnected(`${r.message} — click Connect when reboot finishes`);
+        } else {
+          $('rfNotice').textContent = r.message || 'USB mode switch failed';
+        }
+      } catch (e) { $('rfNotice').textContent = `USB mode failed: ${e.message}`; }
+    });
+
+    // Zephyr Shell runner
+    async function runShell() {
+      const cmd = $('shellInput').value.trim();
+      if (!client || !cmd) return;
+      appendLog(`$ ${cmd}`);
+      $('shellInput').value = '';
+      try {
+        const res = await client.execShell(cmd);
+        res.output.split('\n').forEach((line) => { if (line.trim()) appendLog(line); });
+      } catch (e) { appendLog(`Shell error: ${e.message}`); }
+    }
+    $('btnShellRun').addEventListener('click', runShell);
+    $('shellInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runShell(); });
+
+    // LAN scan
+    $('btnScanLan').addEventListener('click', async () => {
+      if (!client) return;
+      $('lanTable').innerHTML = '<tr><td colspan="4">Sweeping /24 LAN (ICMP + ARP)...</td></tr>';
+      try {
+        const hosts = await client.scanLan();
+        $('lanTable').innerHTML = hosts.map((h) =>
+          `<tr><td class="mono">${escHtml(h.ip)}</td><td class="mono">${escHtml(h.mac || '--')}</td><td>${h.isGateway ? 'Gateway' : 'Host'}</td><td class="mono">${h.icmpReply ? h.rttMs + ' ms' : 'ARP'}</td></tr>`
+        ).join('') || '<tr><td colspan="4">No hosts found (connect to Wi-Fi first)</td></tr>';
+      } catch (e) { $('lanTable').innerHTML = `<tr><td colspan="4">LAN scan failed: ${escHtml(e.message)}</td></tr>`; }
+    });
+
     $('btnScanWifi').addEventListener('click', async () => {
       if (!client) return;
       $('chSummary').textContent = 'Scanning 2.4 GHz Wi-Fi...';
@@ -930,21 +1169,41 @@
         const rep = await client.getChannelReport();
         drawChannelReport(rep);
         $('petNetLine').textContent = `Saw ${aps.length} Wi-Fi APs (best channel: Ch ${rep.bestChannel})`;
-        $('apTable').innerHTML = aps.map((a) =>
-          `<tr><td>${a.ssid || '(hidden)'}</td><td class="mono">${a.bssid}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td><td>${a.security}</td></tr>`
-        ).join('') || '<tr><td colspan="5">No APs found</td></tr>';
+        const tb = $('apTable');
+        tb.innerHTML = '';
+        if (aps.length === 0) {
+          tb.innerHTML = '<tr><td colspan="6">No APs found</td></tr>';
+        } else {
+          for (const a of aps) {
+            const tr = document.createElement('tr');
+            const target = a.ssid || a.bssid;
+            tr.innerHTML = `<td>${escHtml(a.ssid || '(hidden)')}</td><td class="mono">${escHtml(a.bssid)}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td><td>${escHtml(a.security)}</td><td><button class="ui-btn track-btn">🎯 Track</button></td>`;
+            tr.querySelector('button').addEventListener('click', () => trackDevice(1, target));
+            tb.appendChild(tr);
+          }
+        }
       } catch (e) { $('chSummary').textContent = `Scan failed: ${e.message}`; }
     });
     $('btnScanBle').addEventListener('click', async () => {
       if (!client) return;
-      $('bleTable').innerHTML = '<tr><td colspan="5">Scanning passive BLE 5...</td></tr>';
+      $('bleTable').innerHTML = '<tr><td colspan="6">Scanning passive BLE 5...</td></tr>';
       try {
         const devs = await client.scanBle();
         lastBle = devs;
-        $('bleTable').innerHTML = devs.map((d) =>
-          `<tr><td>${d.name || '(unnamed)'}</td><td>${d.vendor || '--'}</td><td class="mono">${d.addr}</td><td class="mono">${d.rssi} dBm</td><td class="mono">${d.packets}</td></tr>`
-        ).join('') || '<tr><td colspan="5">No BLE devices found</td></tr>';
-      } catch (e) { $('bleTable').innerHTML = `<tr><td colspan="5">BLE scan failed: ${e.message}</td></tr>`; }
+        const tb = $('bleTable');
+        tb.innerHTML = '';
+        if (devs.length === 0) {
+          tb.innerHTML = '<tr><td colspan="6">No BLE devices found</td></tr>';
+        } else {
+          for (const d of devs) {
+            const tr = document.createElement('tr');
+            const target = d.name || d.addr;
+            tr.innerHTML = `<td>${escHtml(d.name || '(unnamed)')}</td><td>${escHtml(d.vendor || '--')}</td><td class="mono">${escHtml(d.addr)}</td><td class="mono">${d.rssi} dBm</td><td class="mono">${d.packets}</td><td><button class="ui-btn track-btn">🎯 Track</button></td>`;
+            tr.querySelector('button').addEventListener('click', () => trackDevice(2, target));
+            tb.appendChild(tr);
+          }
+        }
+      } catch (e) { $('bleTable').innerHTML = `<tr><td colspan="6">BLE scan failed: ${escHtml(e.message)}</td></tr>`; }
     });
     $('btnEnterSdr').addEventListener('click', async () => {
       if (!client) return;

@@ -72,8 +72,17 @@ const METH = {
   CAPTURE_SCREEN: hash65599("CaptureScreen"),
   SCAN_WIFI: hash65599("ScanWifi"),
   GET_CHANNEL_REPORT: hash65599("GetChannelReport"),
+  GET_LINK_QUALITY: hash65599("GetLinkQuality"),
+  SCAN_LAN: hash65599("ScanLan"),
   SCAN_BLE: hash65599("ScanBle"),
+  SET_DISTANCE_CONFIG: hash65599("SetDistanceConfig"),
   GET_DISTANCE_ESTIMATE: hash65599("GetDistanceEstimate"),
+  STORAGE_GET_INFO: hash65599("GetInfo"),
+  STORAGE_SET_LOGGING: hash65599("SetLogging"),
+  STORAGE_SAVE_SCREENSHOT: hash65599("SaveScreenshot"),
+  STORAGE_SAVE_CONFIG: hash65599("SaveConfig"),
+  STORAGE_ENTER_USB_DRIVE_MODE: hash65599("EnterUsbDriveMode"),
+  STORAGE_EXIT_USB_DRIVE_MODE: hash65599("ExitUsbDriveMode"),
   APPLY_SD_UPDATE: hash65599("ApplySdUpdate"),
 };
 
@@ -336,18 +345,113 @@ function decodeBleDevice(u8) {
 }
 
 function decodeDistance(u8) {
-  const d = { valid: false, isBle: false, targetLabel: "", targetAddr: "", rssiRaw: -100, distanceCm: 0, zone: "", trend: "" };
+  const d = {
+    valid: false, isBle: false, targetLabel: "", targetAddr: "",
+    rssiRaw: -100, rssiEmaX10: -1000, distanceCm: 0, minDistanceCm: 0, maxDistanceCm: 0,
+    txPower1mDbm: -40, pathLossNX10: 27, env: "indoor", zone: "", trend: "", samples: 0,
+  };
   for (const f of pbDecodeFields(u8)) {
     if (f.field === 1) d.valid = f.val !== 0n;
     else if (f.field === 2) d.isBle = f.val !== 0n;
     else if (f.field === 3) d.targetLabel = textDec.decode(f.val);
     else if (f.field === 4) d.targetAddr = textDec.decode(f.val);
     else if (f.field === 5) d.rssiRaw = toI32(f.val);
+    else if (f.field === 6) d.rssiEmaX10 = toI32(f.val);
     else if (f.field === 7) d.distanceCm = toU32(f.val);
+    else if (f.field === 8) d.minDistanceCm = toU32(f.val);
+    else if (f.field === 9) d.maxDistanceCm = toU32(f.val);
+    else if (f.field === 10) d.txPower1mDbm = toI32(f.val);
+    else if (f.field === 11) d.pathLossNX10 = toU32(f.val);
+    else if (f.field === 12) d.env = textDec.decode(f.val);
     else if (f.field === 13) d.zone = textDec.decode(f.val);
     else if (f.field === 14) d.trend = textDec.decode(f.val);
+    else if (f.field === 15) d.samples = toU32(f.val);
   }
   return d;
+}
+
+function decodeLinkQuality(u8) {
+  const l = {
+    connected: false, ssid: "", bssid: "", channel: 0, rssi: -100, linkMode: "",
+    security: "", ipv4: "", netmask: "", gateway: "", gatewayRttMs: -1, lanHostsKnown: 0,
+  };
+  for (const f of pbDecodeFields(u8)) {
+    if (f.field === 1) l.connected = f.val !== 0n;
+    else if (f.field === 2) l.ssid = textDec.decode(f.val);
+    else if (f.field === 3) l.bssid = textDec.decode(f.val);
+    else if (f.field === 4) l.channel = toU32(f.val);
+    else if (f.field === 5) l.rssi = toI32(f.val);
+    else if (f.field === 6) l.linkMode = textDec.decode(f.val);
+    else if (f.field === 7) l.security = textDec.decode(f.val);
+    else if (f.field === 8) l.ipv4 = textDec.decode(f.val);
+    else if (f.field === 9) l.netmask = textDec.decode(f.val);
+    else if (f.field === 10) l.gateway = textDec.decode(f.val);
+    else if (f.field === 11) l.gatewayRttMs = toI32(f.val);
+    else if (f.field === 12) l.lanHostsKnown = toU32(f.val);
+  }
+  return l;
+}
+
+function decodeLanHost(u8) {
+  const h = { ip: "", mac: "", isGateway: false, icmpReply: false, rttMs: -1 };
+  for (const f of pbDecodeFields(u8)) {
+    if (f.field === 1) h.ip = textDec.decode(f.val);
+    else if (f.field === 2) h.mac = textDec.decode(f.val);
+    else if (f.field === 3) h.isGateway = f.val !== 0n;
+    else if (f.field === 4) h.icmpReply = f.val !== 0n;
+    else if (f.field === 5) h.rttMs = toI32(f.val);
+  }
+  return h;
+}
+
+function decodeExecShell(u8) {
+  const r = { exitCode: 0, output: "", truncated: false };
+  for (const f of pbDecodeFields(u8)) {
+    if (f.field === 1) r.exitCode = toI32(f.val);
+    else if (f.field === 2) r.output = textDec.decode(f.val);
+    else if (f.field === 3) r.truncated = f.val !== 0n;
+  }
+  return r;
+}
+
+function decodeStorageInfo(u8) {
+  const s = {
+    mounted: false, totalMb: 0, freeMb: 0, loggingEnabled: false, logIntervalS: 15,
+    activeLogFile: "", logEntries: 0, screenshotsSaved: 0, lastError: "", usbDriveMode: false,
+  };
+  for (const f of pbDecodeFields(u8)) {
+    if (f.field === 1) s.mounted = f.val !== 0n;
+    else if (f.field === 2) s.totalMb = toU32(f.val);
+    else if (f.field === 3) s.freeMb = toU32(f.val);
+    else if (f.field === 4) s.loggingEnabled = f.val !== 0n;
+    else if (f.field === 5) s.logIntervalS = toU32(f.val);
+    else if (f.field === 6) s.activeLogFile = textDec.decode(f.val);
+    else if (f.field === 7) s.logEntries = toU32(f.val);
+    else if (f.field === 8) s.screenshotsSaved = toU32(f.val);
+    else if (f.field === 9) s.lastError = textDec.decode(f.val);
+    else if (f.field === 10) s.usbDriveMode = f.val !== 0n;
+  }
+  return s;
+}
+
+function decodeSdAction(u8) {
+  const r = { ok: false, message: "" };
+  for (const f of pbDecodeFields(u8)) {
+    if (f.field === 1) r.ok = f.val !== 0n;
+    else if (f.field === 2) r.message = textDec.decode(f.val);
+  }
+  return r;
+}
+
+function decodeScreenshot(u8) {
+  const r = { ok: false, path: "", sizeBytes: 0, error: "" };
+  for (const f of pbDecodeFields(u8)) {
+    if (f.field === 1) r.ok = f.val !== 0n;
+    else if (f.field === 2) r.path = textDec.decode(f.val);
+    else if (f.field === 3) r.sizeBytes = toU32(f.val);
+    else if (f.field === 4) r.error = textDec.decode(f.val);
+  }
+  return r;
 }
 
 function decodeOtaResponse(u8) {
@@ -663,6 +767,55 @@ export class TDongleWebSerial {
   async getDistanceEstimate() {
     const raw = await this._rpcCall(SVC.RADIO, METH.GET_DISTANCE_ESTIMATE);
     return decodeDistance(raw);
+  }
+  async setDistanceConfig({ kind = 0, target = "", env = 0, txPower1m = 0 } = {}) {
+    const w = new PbWriter();
+    w.int32(1, kind);
+    w.string(2, target);
+    w.int32(3, env);
+    w.int32(4, txPower1m);
+    await this._rpcCall(SVC.RADIO, METH.SET_DISTANCE_CONFIG, w.finish());
+  }
+  async getLinkQuality() {
+    const raw = await this._rpcCall(SVC.RADIO, METH.GET_LINK_QUALITY);
+    return decodeLinkQuality(raw);
+  }
+  async scanLan() {
+    const chunks = await this._rpcCall(SVC.RADIO, METH.SCAN_LAN, new Uint8Array(0), { streaming: true, timeoutMs: 25000 });
+    return chunks.map(decodeLanHost);
+  }
+  async execShell(command) {
+    const w = new PbWriter();
+    w.string(1, command);
+    const raw = await this._rpcCall(SVC.DONGLE, METH.EXEC_SHELL, w.finish(), { timeoutMs: 8000 });
+    return decodeExecShell(raw);
+  }
+  async getStorageInfo() {
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_GET_INFO);
+    return decodeStorageInfo(raw);
+  }
+  async sdSetLogging(enabled, intervalS = 0) {
+    const w = new PbWriter();
+    w.bool(1, enabled);
+    w.uint32(2, intervalS);
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_SET_LOGGING, w.finish());
+    return decodeStorageInfo(raw);
+  }
+  async sdSaveScreenshot() {
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_SAVE_SCREENSHOT, new Uint8Array(0), { timeoutMs: 8000 });
+    return decodeScreenshot(raw);
+  }
+  async sdSaveConfig() {
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_SAVE_CONFIG);
+    return decodeSdAction(raw);
+  }
+  async enterUsbDriveMode() {
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_ENTER_USB_DRIVE_MODE);
+    return decodeSdAction(raw);
+  }
+  async exitUsbDriveMode() {
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_EXIT_USB_DRIVE_MODE);
+    return decodeSdAction(raw);
   }
   async enterSdrMode() {
     const w = new PbWriter();
