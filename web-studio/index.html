@@ -297,42 +297,87 @@
           </div>
         </div>
 
-        <!-- Right Main Area: Views + Charts + Scans -->
+        <!-- Right Main Area: Active View Stage + Scans + Logs -->
         <div style="display:flex;flex-direction:column;gap:14px;">
           <div class="card">
-            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;">
-              <span style="font-size:0.84rem;color:var(--muted);font-weight:700;">Dongle View:</span>
-              <button class="ui-btn view-btn" data-view="4">Pet</button>
-              <button class="ui-btn view-btn" data-view="1">Channels</button>
-              <button class="ui-btn view-btn" data-view="6">Waterfall</button>
-              <button class="ui-btn view-btn" data-view="2">Wi-Fi APs</button>
-              <button class="ui-btn view-btn" data-view="7">Distance</button>
-              <button class="ui-btn view-btn" data-view="5">BLE 5</button>
-              <button class="ui-btn view-btn" data-view="0">Overview</button>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px;">
+              <span style="font-size:0.84rem;color:var(--muted);font-weight:700;">View:</span>
+              <button class="ui-btn view-btn active" data-view="4">🐾 Pet</button>
+              <button class="ui-btn view-btn" data-view="1">📊 Channels</button>
+              <button class="ui-btn view-btn" data-view="6">🌊 Waterfall</button>
+              <button class="ui-btn view-btn" data-view="2">📶 Wi-Fi APs</button>
+              <button class="ui-btn view-btn" data-view="7">📏 Distance</button>
+              <button class="ui-btn view-btn" data-view="5">🔵 BLE 5</button>
+              <button class="ui-btn view-btn" data-view="0">🧭 Overview</button>
+              <label style="font-size:0.8rem;color:var(--muted);margin-left:6px;"><input id="chkFollowBoot" type="checkbox" checked /> Follow BOOT</label>
               <button id="btnScanWifi" class="ui-btn primary" style="margin-left:auto;">🔍 Scan Wi-Fi</button>
               <button id="btnScanBle" class="ui-btn">🔵 Scan BLE</button>
             </div>
-            <canvas id="chCanvas" width="840" height="220"></canvas>
-            <div id="chSummary" class="mono" style="font-size:0.82rem;color:var(--muted);margin-top:6px;">
-              Click "Scan Wi-Fi" to measure 2.4 GHz channel overlap.
-            </div>
-          </div>
 
-          <div class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-            <div>
-              <h3>📏 Live Distance Radar ("Hot &amp; Cold")</h3>
-              <div id="distBox" class="mono" style="font-size:0.9rem;color:#cbd5e1;line-height:1.7;">
-                Waiting for distance telemetry...
+            <!-- View 4: Pet Stage -->
+            <div id="stage-4" class="view-stage">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:18px;background:#0a101b;border:1px solid var(--border);border-radius:10px;">
+                <div style="display:flex;align-items:center;gap:18px;">
+                  <div id="petEmoji" style="font-size:4.2rem;line-height:1;">🐱</div>
+                  <div>
+                    <div id="petTitle" style="font-size:1.35rem;font-weight:800;color:#f8fafc;">RF Kitten</div>
+                    <div id="petMoodLine" class="mono" style="color:var(--green);font-size:0.95rem;margin-top:4px;">Mood: sniffing</div>
+                    <div id="petNetLine" class="mono" style="color:var(--muted);font-size:0.84rem;margin-top:4px;">Click "Scan Wi-Fi" or "Boop Pet!" to interact!</div>
+                  </div>
+                </div>
+                <button id="btnStageBoop" class="ui-btn green" style="font-size:1rem;padding:10px 18px;">🐾 Boop Pet!</button>
               </div>
             </div>
-            <div>
-              <h3>📶 Top Nearby Signals</h3>
-              <div style="max-height:145px;overflow-y:auto;">
+
+            <!-- View 1: Channels Stage -->
+            <div id="stage-1" class="view-stage hidden">
+              <canvas id="chCanvas" width="840" height="250"></canvas>
+              <div id="chSummary" class="mono" style="font-size:0.84rem;color:var(--muted);margin-top:8px;">
+                Click "Scan Wi-Fi" to measure 2.4 GHz channel overlap.
+              </div>
+            </div>
+
+            <!-- View 6: 13-Channel Wi-Fi Waterfall Stage -->
+            <div id="stage-6" class="view-stage hidden">
+              <canvas id="rfWfCanvas" width="840" height="250"></canvas>
+              <div class="mono" style="font-size:0.82rem;color:var(--muted);margin-top:8px;">
+                13-channel 2.4 GHz Wi-Fi overlap waterfall (refreshes every ~3s or on Scan Wi-Fi).
+              </div>
+            </div>
+
+            <!-- View 2: Wi-Fi APs Stage -->
+            <div id="stage-2" class="view-stage hidden">
+              <div style="max-height:270px;overflow-y:auto;">
                 <table>
-                  <thead><tr><th>Name / SSID</th><th>Ch / Type</th><th>RSSI</th></tr></thead>
-                  <tbody id="sigTable"><tr><td colspan="3" style="color:var(--muted);">Run a Wi-Fi or BLE scan</td></tr></tbody>
+                  <thead><tr><th>SSID</th><th>BSSID</th><th>Ch</th><th>RSSI</th><th>Security</th></tr></thead>
+                  <tbody id="apTable"><tr><td colspan="5" style="color:var(--muted);">Click "Scan Wi-Fi" to populate visible 2.4 GHz APs</td></tr></tbody>
                 </table>
               </div>
+            </div>
+
+            <!-- View 7: Distance Radar Stage -->
+            <div id="stage-7" class="view-stage hidden">
+              <div style="display:grid;grid-template-columns:260px 1fr;gap:16px;align-items:center;">
+                <canvas id="radarCanvas" width="260" height="240"></canvas>
+                <div id="distBox" class="mono" style="font-size:0.96rem;color:#cbd5e1;line-height:1.8;">
+                  Waiting for distance telemetry...
+                </div>
+              </div>
+            </div>
+
+            <!-- View 5: BLE 5 Stage -->
+            <div id="stage-5" class="view-stage hidden">
+              <div style="max-height:270px;overflow-y:auto;">
+                <table>
+                  <thead><tr><th>Name</th><th>Vendor</th><th>Address</th><th>RSSI</th><th>Pkts</th></tr></thead>
+                  <tbody id="bleTable"><tr><td colspan="5" style="color:var(--muted);">Click "Scan BLE" to discover nearby Bluetooth 5 LE devices</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- View 0: Overview Stage -->
+            <div id="stage-0" class="view-stage hidden">
+              <div id="overviewBox" class="mono" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:0.88rem;"></div>
             </div>
           </div>
 
@@ -599,12 +644,41 @@
     }
 
     // -----------------------------------------------------------------------
-    // RF Lab Mode Helpers
+    // RF Lab Mode Helpers & Multi-View Stage Switching
     // -----------------------------------------------------------------------
     const lcdCtx = $('lcdCanvas').getContext('2d');
-    const chCtx = $('chCanvas').getContext('2d');
+    const chCanvas = $('chCanvas');
+    const chCtx = chCanvas.getContext('2d');
+    const rfWfCanvas = $('rfWfCanvas');
+    const rfWfCtx = rfWfCanvas.getContext('2d');
+    const radarCanvas = $('radarCanvas');
+    const radarCtx = radarCanvas.getContext('2d');
     let pollTimer = null;
+    let pollTickCount = 0;
     let currentSpecies = 0;
+    let activeView = 4;
+    let lastStatus = null;
+    let lastReport = null;
+    let lastDist = null;
+    let lastAps = [];
+    let lastBle = [];
+    const rfWaterfallRows = [];
+
+    function selectStage(viewId) {
+      // Fallback Link(3) -> Overview(0) if pressed on dongle
+      const stageId = document.getElementById(`stage-${viewId}`) ? viewId : 0;
+      activeView = stageId;
+      document.querySelectorAll('.view-stage').forEach((el) => el.classList.add('hidden'));
+      const activeEl = document.getElementById(`stage-${stageId}`);
+      if (activeEl) activeEl.classList.remove('hidden');
+      document.querySelectorAll('.view-btn').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.view) === stageId);
+      });
+      if (stageId === 1 && lastReport) drawChannelReport(lastReport);
+      if (stageId === 6) drawRfWaterfall();
+      if (stageId === 7 && lastDist) drawDistanceRadar(lastDist);
+      if (stageId === 0) renderOverview();
+    }
 
     function appendLog(line) {
       const box = $('logBox');
@@ -616,9 +690,14 @@
     }
 
     function drawChannelReport(rep) {
+      lastReport = rep;
+      if (rep.channels.length === 13) {
+        rfWaterfallRows.unshift(rep.channels.map((c) => c.overlapScore));
+        if (rfWaterfallRows.length > 80) rfWaterfallRows.pop();
+      }
       const W = chCanvas.width, H = chCanvas.height;
       chCtx.fillStyle = '#080d16'; chCtx.fillRect(0, 0, W, H);
-      const padL = 36, padR = 14, padT = 18, padB = 26;
+      const padL = 36, padR = 14, padT = 20, padB = 26;
       const pw = W - padL - padR, ph = H - padT - padB;
       const maxScore = Math.max(10, ...rep.channels.map((c) => c.overlapScore));
       const bw = pw / Math.max(1, rep.channels.length);
@@ -635,26 +714,102 @@
         if (c.apCount > 0) chCtx.fillText(String(c.apCount), x + w / 2, padT + ph - h - 4);
       });
       $('chSummary').textContent = `Total APs: ${rep.totalAps} • Best Channel: Ch ${rep.bestChannel} • Non-1/6/11 APs: ${rep.nonStandardAps}`;
+      if (activeView === 6) drawRfWaterfall();
+    }
+
+    function drawRfWaterfall() {
+      const W = rfWfCanvas.width, H = rfWfCanvas.height;
+      rfWfCtx.fillStyle = '#080d16'; rfWfCtx.fillRect(0, 0, W, H);
+      const padL = 14, padR = 14, padT = 8, padB = 24;
+      const pw = W - padL - padR, ph = H - padT - padB;
+      const cw = pw / 13;
+      const rh = ph / 80;
+      for (let r = 0; r < rfWaterfallRows.length; r++) {
+        const row = rfWaterfallRows[r];
+        for (let c = 0; c < 13; c++) {
+          const t = Math.min(1, row[c] / 120);
+          const red = Math.round(20 + t * 230);
+          const grn = Math.round(30 + Math.sin(t * Math.PI) * 180);
+          const blu = Math.round(90 * (1 - t) + 25);
+          rfWfCtx.fillStyle = `rgb(${red},${grn},${blu})`;
+          rfWfCtx.fillRect(padL + c * cw, padT + r * rh, cw - 1, rh + 0.8);
+        }
+      }
+      rfWfCtx.fillStyle = '#94a3b8'; rfWfCtx.font = '11px monospace'; rfWfCtx.textAlign = 'center';
+      for (let c = 0; c < 13; c++) rfWfCtx.fillText(`Ch${c + 1}`, padL + c * cw + cw / 2, H - 7);
+    }
+
+    function drawDistanceRadar(dist) {
+      const W = radarCanvas.width, H = radarCanvas.height;
+      const cx = W / 2, cy = H / 2, maxR = Math.min(W, H) * 0.44;
+      radarCtx.fillStyle = '#080d16'; radarCtx.fillRect(0, 0, W, H);
+      for (let k = 1; k <= 4; k++) {
+        radarCtx.strokeStyle = 'rgba(56,189,248,0.22)';
+        radarCtx.beginPath(); radarCtx.arc(cx, cy, (maxR * k) / 4, 0, Math.PI * 2); radarCtx.stroke();
+      }
+      radarCtx.fillStyle = '#38bdf8';
+      radarCtx.beginPath(); radarCtx.arc(cx, cy, 5, 0, Math.PI * 2); radarCtx.fill();
+      if (dist && dist.valid) {
+        const meters = dist.distanceCm / 100;
+        const frac = Math.min(1, meters / 15);
+        const r = Math.max(12, frac * maxR);
+        const ang = (performance.now() / 1200) % (Math.PI * 2);
+        const bx = cx + Math.cos(ang) * r, by = cy + Math.sin(ang) * r;
+        radarCtx.strokeStyle = 'rgba(74,222,128,0.5)';
+        radarCtx.beginPath(); radarCtx.arc(cx, cy, r, 0, Math.PI * 2); radarCtx.stroke();
+        radarCtx.fillStyle = '#4ade80';
+        radarCtx.beginPath(); radarCtx.arc(bx, by, 7, 0, Math.PI * 2); radarCtx.fill();
+      }
+    }
+
+    function renderOverview() {
+      const box = $('overviewBox');
+      const s = lastStatus;
+      const rep = lastReport;
+      const d = lastDist;
+      box.innerHTML = [
+        `<div class="card" style="background:#0a101b;"><strong>Dongle</strong><br/>Uptime: ${s ? Math.floor(s.uptimeMs / 1000) + 's' : '--'}<br/>IP: ${s?.ipv4 || 'not connected'}<br/>SD: ${s?.sdMounted ? 'mounted ✓' : 'none'}</div>`,
+        `<div class="card" style="background:#0a101b;"><strong>RF Pet</strong><br/>${currentSpecies === 1 ? '🐶 Puppy' : '🐱 Kitten'}<br/>Mood: <span style="color:var(--green);">${s?.petMood || '--'}</span></div>`,
+        `<div class="card" style="background:#0a101b;"><strong>2.4 GHz Wi-Fi</strong><br/>APs: ${rep ? rep.totalAps : lastAps.length}<br/>Best Ch: ${rep ? 'Ch ' + rep.bestChannel : '--'}</div>`,
+        `<div class="card" style="background:#0a101b;"><strong>Distance Radar</strong><br/>${d?.valid ? `${d.targetLabel || d.targetAddr}<br/>~${(d.distanceCm / 100).toFixed(1)} m (${d.rssiRaw} dBm)` : 'No target lock'}</div>`,
+      ].join('');
     }
 
     async function rfPollTick() {
       if (!client || client.mode !== 'rflab' || !client.running) return;
+      pollTickCount++;
       try {
         const st = await client.getStatus();
+        lastStatus = st;
         currentSpecies = st.petSpecies;
         const sec = Math.floor(st.uptimeMs / 1000);
         $('rfUptime').textContent = `Uptime: ${sec}s • ${st.petMood || ''}`;
+        $('petEmoji').textContent = currentSpecies === 1 ? '🐶' : '🐱';
+        $('petTitle').textContent = currentSpecies === 1 ? 'RF Puppy' : 'RF Kitten';
+        $('petMoodLine').textContent = `Mood: ${st.petMood || 'awake'}`;
+        if ($('chkFollowBoot').checked && st.activeView !== activeView) {
+          selectStage(st.activeView);
+        }
         if ($('chkMirror').checked) {
           const fb = await client.captureScreen();
           lcdCtx.putImageData(new ImageData(fb.rgba, fb.width, fb.height), 0, 0);
         }
-        const dist = await client.getDistanceEstimate();
-        if (dist.valid) {
-          $('distBox').innerHTML =
-            `Target: <strong style="color:#38bdf8;">${dist.targetLabel || dist.targetAddr}</strong> (${dist.isBle ? 'BLE' : 'Wi-Fi'})<br/>` +
-            `Distance: <strong style="color:#4ade80;font-size:1.25rem;">~${(dist.distanceCm / 100).toFixed(1)} m</strong><br/>` +
-            `RSSI: ${dist.rssiRaw} dBm • Zone: ${dist.zone} • Trend: ${dist.trend}`;
+        if (activeView === 7 || activeView === 0 || pollTickCount % 3 === 0) {
+          const dist = await client.getDistanceEstimate();
+          lastDist = dist;
+          if (dist.valid) {
+            $('distBox').innerHTML =
+              `Target: <strong style="color:#38bdf8;">${dist.targetLabel || dist.targetAddr}</strong> (${dist.isBle ? 'BLE' : 'Wi-Fi'})<br/>` +
+              `Distance: <strong style="color:#4ade80;font-size:1.45rem;">~${(dist.distanceCm / 100).toFixed(1)} m</strong><br/>` +
+              `RSSI: ${dist.rssiRaw} dBm • Zone: ${dist.zone} • Trend: ${dist.trend}`;
+          }
+          if (activeView === 7) drawDistanceRadar(dist);
         }
+        if ((activeView === 1 || activeView === 6) && pollTickCount % 4 === 0) {
+          const rep = await client.getChannelReport();
+          drawChannelReport(rep);
+        }
+        if (activeView === 0) renderOverview();
       } catch (_) {}
     }
 
@@ -751,11 +906,17 @@
 
     // RF Lab controls
     document.querySelectorAll('.view-btn').forEach((b) => b.addEventListener('click', () => {
-      client?.setView(Number(b.dataset.view)).catch(() => {});
+      const v = Number(b.dataset.view);
+      selectStage(v);
+      client?.setView(v).catch(() => {});
+      if (v === 1 || v === 6) client?.getChannelReport().then(drawChannelReport).catch(() => {});
+      if (v === 2 && lastAps.length === 0) $('btnScanWifi').click();
+      if (v === 5 && lastBle.length === 0) $('btnScanBle').click();
     }));
     $('btnKitten').addEventListener('click', () => { currentSpecies = 0; client?.setPet(0, true); });
     $('btnPuppy').addEventListener('click', () => { currentSpecies = 1; client?.setPet(1, true); });
     $('btnBoop').addEventListener('click', () => client?.setPet(currentSpecies, true));
+    $('btnStageBoop').addEventListener('click', () => client?.setPet(currentSpecies, true));
     $('btnBanner').addEventListener('click', () => client?.displayMessage($('bannerInput').value));
     $('btnLedRainbow').addEventListener('click', () => client?.setLed(false, 0, 0, 0));
     $('btnLedCyan').addEventListener('click', () => client?.setLed(true, 0, 200, 255));
@@ -765,22 +926,25 @@
       $('chSummary').textContent = 'Scanning 2.4 GHz Wi-Fi...';
       try {
         const aps = await client.scanWifi();
+        lastAps = aps;
         const rep = await client.getChannelReport();
         drawChannelReport(rep);
-        $('sigTable').innerHTML = aps.slice(0, 12).map((a) =>
-          `<tr><td>${a.ssid || '(hidden)'}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td></tr>`
-        ).join('');
+        $('petNetLine').textContent = `Saw ${aps.length} Wi-Fi APs (best channel: Ch ${rep.bestChannel})`;
+        $('apTable').innerHTML = aps.map((a) =>
+          `<tr><td>${a.ssid || '(hidden)'}</td><td class="mono">${a.bssid}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td><td>${a.security}</td></tr>`
+        ).join('') || '<tr><td colspan="5">No APs found</td></tr>';
       } catch (e) { $('chSummary').textContent = `Scan failed: ${e.message}`; }
     });
     $('btnScanBle').addEventListener('click', async () => {
       if (!client) return;
-      $('sigTable').innerHTML = '<tr><td colspan="3">Scanning passive BLE 5...</td></tr>';
+      $('bleTable').innerHTML = '<tr><td colspan="5">Scanning passive BLE 5...</td></tr>';
       try {
         const devs = await client.scanBle();
-        $('sigTable').innerHTML = devs.slice(0, 12).map((d) =>
-          `<tr><td>${d.name || d.vendor || d.addr}</td><td class="mono">BLE</td><td class="mono">${d.rssi} dBm</td></tr>`
-        ).join('');
-      } catch (e) { $('sigTable').innerHTML = `<tr><td colspan="3">BLE scan failed: ${e.message}</td></tr>`; }
+        lastBle = devs;
+        $('bleTable').innerHTML = devs.map((d) =>
+          `<tr><td>${d.name || '(unnamed)'}</td><td>${d.vendor || '--'}</td><td class="mono">${d.addr}</td><td class="mono">${d.rssi} dBm</td><td class="mono">${d.packets}</td></tr>`
+        ).join('') || '<tr><td colspan="5">No BLE devices found</td></tr>';
+      } catch (e) { $('bleTable').innerHTML = `<tr><td colspan="5">BLE scan failed: ${e.message}</td></tr>`; }
     });
     $('btnEnterSdr').addEventListener('click', async () => {
       if (!client) return;
