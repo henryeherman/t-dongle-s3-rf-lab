@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Why do I need math? Interactive California 4th, 5th, and 6th grade math playground and printable classroom mission sheet powered by real Wi-Fi, Bluetooth, and T-Dongle S3 SDR radio!" />
-  <title>T-Dongle S3 — Why Do I Need Math? (4th–6th Grade CA Math in Real Radio)</title>
+  <meta name="description" content="Why do I need math? Interactive California 4th through 8th grade math playground and printable classroom mission sheet powered by real Wi-Fi, Bluetooth, and T-Dongle S3 SDR radio!" />
+  <title>T-Dongle S3 — Why Do I Need Math? (4th–8th Grade CA Math in Real Radio)</title>
   <style>
     :root {
       --bg: #0b111b;
@@ -92,6 +92,8 @@
     .pill.g4 { color: var(--green); border-color: rgba(74,222,128,0.45); }
     .pill.g5 { color: var(--cyan); border-color: rgba(56,189,248,0.45); }
     .pill.g6 { color: var(--yellow); border-color: rgba(250,204,21,0.45); }
+    .pill.g7 { color: var(--purple); border-color: rgba(192,132,252,0.45); }
+    .pill.g8 { color: var(--red); border-color: rgba(248,113,113,0.45); }
     .pill.ca { color: var(--orange); border-color: rgba(251,146,60,0.45); }
 
     /* Grade Filter Bar */
@@ -141,6 +143,12 @@
     .filter-btn.active[data-grade="6"] {
       background: rgba(250, 204, 21, 0.22); border-color: var(--yellow); color: var(--yellow);
     }
+    .filter-btn.active[data-grade="7"] {
+      background: rgba(192, 132, 252, 0.22); border-color: var(--purple); color: #e9d5ff;
+    }
+    .filter-btn.active[data-grade="8"] {
+      background: rgba(248, 113, 113, 0.22); border-color: var(--red); color: #fecaca;
+    }
 
     section {
       background: var(--panel);
@@ -169,6 +177,8 @@
     .grade-tag.g4 { background: rgba(74,222,128,0.18); color: var(--green); border: 1px solid rgba(74,222,128,0.4); }
     .grade-tag.g5 { background: rgba(56,189,248,0.18); color: var(--cyan); border: 1px solid rgba(56,189,248,0.4); }
     .grade-tag.g6 { background: rgba(250,204,21,0.18); color: var(--yellow); border: 1px solid rgba(250,204,21,0.4); }
+    .grade-tag.g7 { background: rgba(192,132,252,0.18); color: var(--purple); border: 1px solid rgba(192,132,252,0.45); }
+    .grade-tag.g8 { background: rgba(248,113,113,0.18); color: var(--red); border: 1px solid rgba(248,113,113,0.45); }
 
     .grid-2 {
       display: grid;
@@ -347,13 +357,15 @@
     <div class="hero">
       <h1>📐 "Why Do I Need Math?" — Real Radio Edition!</h1>
       <p>
-        Every time you stream a video on Wi-Fi, pair Bluetooth headphones, or play Hide-and-Seek with the <strong>T-Dongle S3</strong>, your device is running <strong>4th, 5th, and 6th grade math</strong> millions of times per second! Pick your grade below to explore the interactive labs, then try the printable <strong>Classroom Mission Sheet</strong>.
+        Every time you stream a video on Wi-Fi, pair Bluetooth headphones, or play Hide-and-Seek with the <strong>T-Dongle S3</strong>, your device is running <strong>4th through 8th grade math</strong> millions of times per second! Pick your grade below to explore the interactive labs, then try the printable <strong>Classroom Mission Sheet</strong>.
       </p>
       <div class="pills">
-        <span class="pill g4">4th Grade: Powers of 10 &amp; Intervals</span>
-        <span class="pill g5">5th Grade: Coordinate Grids (x, y)</span>
-        <span class="pill g6">6th Grade: Negative Numbers, GCF, Ratios &amp; Stats</span>
-        <span class="pill ca">California CCSSM Grades 4–6</span>
+        <span class="pill g4">4th: Powers of 10 &amp; Intervals</span>
+        <span class="pill g5">5th: Coordinate Grids (x, y)</span>
+        <span class="pill g6">6th: Negatives, GCF, Ratios &amp; Stats</span>
+        <span class="pill g7">7th: Link Budgets &amp; Probability</span>
+        <span class="pill g8">8th: Scientific Notation &amp; Pythagoras</span>
+        <span class="pill ca">California CCSSM Grades 4–8</span>
       </div>
     </div>
 
@@ -361,10 +373,12 @@
     <div class="filter-bar">
       <div class="filter-group">
         <span style="font-size:0.84rem;color:var(--muted);font-weight:700;">Filter by Grade:</span>
-        <button class="filter-btn active" data-grade="all">All Grades (4–6)</button>
-        <button class="filter-btn" data-grade="4">🟢 4th Grade</button>
-        <button class="filter-btn" data-grade="5">🔵 5th Grade</button>
-        <button class="filter-btn" data-grade="6">🟡 6th Grade</button>
+        <button class="filter-btn active" data-grade="all">All Grades (4–8)</button>
+        <button class="filter-btn" data-grade="4">🟢 4th</button>
+        <button class="filter-btn" data-grade="5">🔵 5th</button>
+        <button class="filter-btn" data-grade="6">🟡 6th</button>
+        <button class="filter-btn" data-grade="7">🟣 7th</button>
+        <button class="filter-btn" data-grade="8">🔴 8th</button>
       </div>
       <div class="filter-group">
         <a href="#missions" class="ui-btn orange" style="text-decoration:none;display:inline-block;">📝 Jump to Mission Sheet</a>
@@ -550,6 +564,115 @@
     </section>
 
     <!-- =================================================================== -->
+    <!-- 8. 7TH GRADE: SIGNED RATIONAL NUMBERS -> RF LINK BUDGET             -->
+    <!-- =================================================================== -->
+    <section id="g7-budget" class="interactive-sec" data-grade="7">
+      <h2>
+        <span class="grade-tag g7">7TH GRADE • 7.NS.1–3</span>
+        8. Signed Rational Numbers: Building a Real Wi-Fi Link Budget!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Will your Wi-Fi reach the backyard or a classroom down the hall? Radio engineers solve this with a <strong>Link Budget</strong> — pure 7th-grade addition &amp; subtraction of positive and negative numbers! Start with transmit power (<code>+dBm</code>), add antenna gain, and subtract air loss &amp; walls. If the final number stays above <code>-82 dBm</code>, Wi-Fi connects!
+      </p>
+      <div class="controls">
+        <label style="font-size:0.88rem;">
+          TX Power: <strong id="lbTxLbl" style="color:var(--green);">+20 dBm</strong>
+          <input id="lbTx" type="range" min="0" max="20" step="2" value="20" />
+        </label>
+        <label style="font-size:0.88rem;">
+          Air Path Loss: <strong id="lbAirLbl" style="color:var(--cyan);">−62 dB</strong>
+          <input id="lbAir" type="range" min="40" max="90" step="2" value="62" />
+        </label>
+        <label style="font-size:0.88rem;">
+          Obstacle:
+          <select id="lbWall" class="ui-select">
+            <option value="0">Open Air (0 dB)</option>
+            <option value="3">Drywall (−3 dB)</option>
+            <option value="10" selected>Brick Wall (−10 dB)</option>
+            <option value="15">Concrete Wall (−15 dB)</option>
+            <option value="24">Metal Elevator (−24 dB)</option>
+          </select>
+        </label>
+      </div>
+      <canvas id="lbCanvas" width="1040" height="120"></canvas>
+      <div id="lbReadout" class="card" style="margin-top:10px;font-family:ui-monospace,monospace;font-size:0.93rem;line-height:1.8;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 9. 7TH GRADE: PROBABILITY & FORWARD ERROR CORRECTION (FEC)          -->
+    <!-- =================================================================== -->
+    <section id="g7-prob" class="interactive-sec" data-grade="7">
+      <h2>
+        <span class="grade-tag g7">7TH GRADE • 7.SP.5–8</span>
+        9. Compound Probability: How Error Correction Fixes Flipped Bits!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Radio noise occasionally flips a <code>0</code> into a <code>1</code>. What if we send every bit <strong>3 times</strong> and take a <strong>majority vote</strong> (2 out of 3 wins)? By 7th-grade compound probability, a single flip is <em>repaired automatically</em> — the message only fails if <strong>2 or all 3 copies</strong> flip at once!
+      </p>
+      <div class="controls">
+        <label style="font-size:0.88rem;">
+          Raw Bit Error Chance (<code>p</code>): <strong id="fecPLbl" style="color:var(--yellow);">10%</strong>
+          <input id="fecP" type="range" min="2" max="30" step="2" value="10" />
+        </label>
+        <button id="btnFecSim" class="ui-btn active">📡 Fire 100 Simulated Bits!</button>
+      </div>
+      <div class="grid-2">
+        <div class="card" id="fecMathBox" style="font-family:ui-monospace,monospace;font-size:0.9rem;line-height:1.8;"></div>
+        <div class="card" id="fecSimBox" style="font-family:ui-monospace,monospace;font-size:0.9rem;line-height:1.8;"></div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 10. 8TH GRADE: SCIENTIFIC NOTATION & ANTENNA WAVELENGTH             -->
+    <!-- =================================================================== -->
+    <section id="g8-sci" class="interactive-sec" data-grade="8">
+      <h2>
+        <span class="grade-tag g8">8TH GRADE • 8.EE.1, 8.EE.3 &amp; 8.EE.4</span>
+        10. Scientific Notation: Why the T-Dongle S3 Antenna Is 3.1 cm Long!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Radio waves travel at the speed of light: <code>c = 3.0 × 10⁸ m/s</code>. Wi-Fi wiggles at <code>f = 2.4 × 10⁹ Hz</code> (2.4 billion times per second!). Dividing them in 8th-grade <strong>scientific notation</strong> gives the wave's physical length <code>λ = c ÷ f</code> — and a quarter-wave antenna (<code>λ ÷ 4</code>) fits right inside a USB dongle!
+      </p>
+      <div class="controls">
+        <span style="font-size:0.86rem;color:var(--muted);font-weight:700;">Pick a Radio Band:</span>
+        <button class="ui-btn sci-btn" data-hz="100e6" data-name="FM Radio (100 MHz)" data-sci="1.0 × 10⁸">📻 FM (100 MHz)</button>
+        <button class="ui-btn sci-btn" data-hz="915e6" data-name="LoRa (915 MHz)" data-sci="9.15 × 10⁸">🏔️ LoRa (915 MHz)</button>
+        <button class="ui-btn sci-btn active" data-hz="2.4e9" data-name="Wi-Fi / BLE (2.4 GHz)" data-sci="2.4 × 10⁹">📶 Wi-Fi / BLE (2.4 GHz)</button>
+        <button class="ui-btn sci-btn" data-hz="5.8e9" data-name="Wi-Fi 5 GHz (5.8 GHz)" data-sci="5.8 × 10⁹">🚀 Wi-Fi 5.8 GHz</button>
+        <button class="ui-btn sci-btn" data-hz="28e9" data-name="5G mmWave (28 GHz)" data-sci="2.8 × 10¹⁰">⚡ 5G (28 GHz)</button>
+      </div>
+      <canvas id="sciCanvas" width="1040" height="145"></canvas>
+      <div id="sciReadout" class="card" style="margin-top:10px;font-family:ui-monospace,monospace;font-size:0.93rem;line-height:1.8;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 11. 8TH GRADE: PYTHAGOREAN THEOREM IN SDR & WI-FI QAM               -->
+    <!-- =================================================================== -->
+    <section id="g8-pyth" class="interactive-sec" data-grade="8">
+      <h2>
+        <span class="grade-tag g8">8TH GRADE • 8.G.7 &amp; 8.G.8</span>
+        11. Pythagorean Theorem (a² + b² = c²) Inside Our SDR Firmware!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Two places inside the ESP32-S3 run the <strong>Pythagorean Theorem</strong> millions of times a second:
+        (1) In <strong>SDR Mode</strong>, signal power is literally <code>I² + Q²</code> and wave amplitude is the hypotenuse <code>c = √(I² + Q²)</code>.
+        (2) In <strong>Wi-Fi QAM</strong>, when noise nudges a dot off-center, the chip snaps it to the nearest symbol using Pythagorean distance <code>d = √((I − x)² + (Q − y)²)</code>! <strong>Click anywhere on the grid</strong> to place a noisy received wave.
+      </p>
+      <div class="grid-2">
+        <div>
+          <canvas id="pythCanvas" width="460" height="360" style="cursor:crosshair;"></canvas>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div id="pythReadout" style="font-family:ui-monospace,monospace;font-size:0.91rem;line-height:1.8;"></div>
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btnPyth345" class="ui-btn">📐 Try (3, 4) → 3-4-5 Triangle!</button>
+            <button id="btnPythRand" class="ui-btn active">🎲 Random Noisy Wave</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
     <!-- CLASSROOM MISSION SHEET (INTERACTIVE + PRINTABLE)                   -->
     <!-- =================================================================== -->
     <section id="missions">
@@ -560,20 +683,20 @@
           <span><strong>Date:</strong> _______________</span>
         </div>
         <p style="margin:0 0 6px;font-size:9.5pt;">
-          <strong>T-Dongle S3 RF Lab — "Why Do I Need Math?" Classroom Mission Sheet</strong> (California CCSSM Grades 4–6)
+          <strong>T-Dongle S3 RF Lab — "Why Do I Need Math?" Classroom Mission Sheet</strong> (California CCSSM Grades 4–8)
         </p>
       </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
         <h2 style="margin:0;">📝 RF Detective Classroom Mission Sheet</h2>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <span id="missionScore" class="pill ca">Solved: 0 / 9</span>
+          <span id="missionScore" class="pill ca">Solved: 0 / 15</span>
           <button id="btnToggleKeys" class="ui-btn">👩‍🏫 Teacher Answer Key</button>
           <button id="btnPrintSheet" class="ui-btn orange">🖨️ Print Mission Sheet</button>
         </div>
       </div>
       <p class="no-print" style="color:var(--muted);margin-top:0;">
-        Solve these real T-Dongle S3 puzzles right on your Chromebook — or click <strong>🖨️ Print Mission Sheet</strong> for a clean, ink-friendly classroom handout! (Use the Grade Filter at the top to print only 4th, 5th, or 6th grade missions.)
+        Solve these real T-Dongle S3 puzzles right on your Chromebook — or click <strong>🖨️ Print Mission Sheet</strong> for a clean, ink-friendly classroom handout! (Use the Grade Filter at the top to print only 4th, 5th, 6th, 7th, or 8th grade missions.)
       </p>
 
       <div class="grid-3" id="missionGrid">
@@ -723,6 +846,104 @@
           <div class="mission-fb"></div>
           <div class="answer-key"><strong>Key:</strong> <code>40</code> seconds (<code>40,000,000 ÷ 1,000,000 = 40 s</code>).</div>
         </div>
+
+        <!-- 7th Grade Missions -->
+        <div class="mission-card" data-grade="7" data-ans="-54" data-tol="0">
+          <div>
+            <span class="grade-tag g7">7TH GRADE • 7.NS.1</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 7A (Link Budget):</strong> A router transmits at <code>+20 dBm</code>, loses <code>62 dB</code> through the air, and loses <code>12 dB</code> through a concrete wall. What is the received signal (in dBm)?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ dBm</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="e.g. -54" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>-54</code> dBm (<code>20 − 62 − 12 = -54 dBm</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="7" data-ans="12" data-tol="0">
+          <div>
+            <span class="grade-tag g7">7TH GRADE • 7.NS.3</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 7B (Fade Margin):</strong> Your phone receives <code>-70 dBm</code> and Wi-Fi drops below <code>-82 dBm</code>. How many dB of safety margin (<code>-70 − (-82)</code>) do you have left?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ dB margin</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="dB" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>12</code> dB (<code>-70 − (-82) = 12 dB</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="7" data-ans="0.01" data-tol="0.002">
+          <div>
+            <span class="grade-tag g7">7TH GRADE • 7.SP.8</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 7C (Compound Probability):</strong> If one radio bit has a <code>0.1</code> (10%) chance of flipping, what is the probability that <strong>2 independent copies</strong> both flip (<code>0.1 × 0.1</code>)?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ (decimal)</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="e.g. 0.01" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>0.01</code> (1% — <code>0.1 × 0.1 = 0.01</code>).</div>
+        </div>
+
+        <!-- 8th Grade Missions -->
+        <div class="mission-card" data-grade="8" data-ans="5" data-tol="0">
+          <div>
+            <span class="grade-tag g8">8TH GRADE • 8.G.7</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 8A (SDR Amplitude):</strong> The ESP32-S3 measures <code>I = 3</code> and <code>Q = 4</code>. Use the Pythagorean Theorem <code>c = √(I² + Q²)</code> to find the radio wave's amplitude!
+            </p>
+          </div>
+          <div class="print-blank">Answer: c = ___________________</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="amplitude" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>5</code> (<code>√(3² + 4²) = √(9 + 16) = √25 = 5</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="8" data-ans="3" data-tol="0">
+          <div>
+            <span class="grade-tag g8">8TH GRADE • 8.EE.4</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 8B (Scientific Notation):</strong> FM radio uses <code>f = 1.0 × 10⁸ Hz</code> and light travels at <code>c = 3.0 × 10⁸ m/s</code>. What is the wavelength <code>λ = c ÷ f</code> (in meters)?
+            </p>
+          </div>
+          <div class="print-blank">Answer: λ = ___________________ meters</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="meters" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>3</code> meters (<code>(3.0 × 10⁸) ÷ (1.0 × 10⁸) = 3 m</code> — that's why car FM antennas are ~75 cm!).</div>
+        </div>
+
+        <div class="mission-card" data-grade="8" data-ans="25" data-tol="0">
+          <div>
+            <span class="grade-tag g8">8TH GRADE • 8.G.8</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 8C (SDR Raw Power):</strong> Our SDR firmware skips the square root and computes power directly as <code>P = I² + Q²</code>. If <code>I = -3</code> and <code>Q = 4</code>, what is <code>P</code>?
+            </p>
+          </div>
+          <div class="print-blank">Answer: P = ___________________</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="power" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>25</code> (<code>(-3)² + 4² = 9 + 16 = 25</code> — squaring makes negatives positive!).</div>
+        </div>
       </div>
     </section>
 
@@ -730,7 +951,7 @@
     <!-- TEACHER / PARENT CA STANDARDS CHEAT SHEET                           -->
     <!-- =================================================================== -->
     <section id="standards">
-      <h2>📚 California 4th–6th Grade Math Standards Map (CA CCSSM)</h2>
+      <h2>📚 California 4th–8th Grade Math Standards Map (CA CCSSM)</h2>
       <p style="color:var(--muted);margin-top:0;">
         Quick reference for teachers and parents linking California Common Core Math standards directly to live T-Dongle S3 classroom demos:
       </p>
@@ -780,6 +1001,30 @@
             <td><code>6.SP.5</code></td>
             <td>Mean, median &amp; summarizing data</td>
             <td>Noise floor estimation (median) and RMS averaging windows (<code>8 / 25 / 60</code> sweeps) vs. Peak Hold.</td>
+          </tr>
+          <tr data-grade="7">
+            <td><strong>7th</strong></td>
+            <td><code>7.NS.1–3</code></td>
+            <td>Signed rational number operations</td>
+            <td>RF Link Budget math: <code>TX (+20 dBm) − Air Loss − Wall Loss = RX dBm</code> &amp; fade margin.</td>
+          </tr>
+          <tr data-grade="7">
+            <td><strong>7th</strong></td>
+            <td><code>7.SP.5–8</code></td>
+            <td>Probability &amp; compound events</td>
+            <td>Bit-error probability &amp; 3× majority-vote Forward Error Correction (FEC) reliability.</td>
+          </tr>
+          <tr data-grade="8">
+            <td><strong>8th</strong></td>
+            <td><code>8.EE.1, 3–4</code></td>
+            <td>Exponents &amp; scientific notation</td>
+            <td>Wavelength <code>λ = (3×10⁸) ÷ (2.4×10⁹) = 12.5 cm</code> &amp; quarter-wave <code>3.1 cm</code> T-Dongle S3 antenna.</td>
+          </tr>
+          <tr data-grade="8">
+            <td><strong>8th</strong></td>
+            <td><code>8.G.7–8</code></td>
+            <td>Pythagorean Theorem on a grid</td>
+            <td>SDR power <code>I² + Q²</code>, amplitude <code>√(I² + Q²)</code>, and nearest-dot 16-QAM distance decoding.</td>
           </tr>
         </tbody>
       </table>
@@ -1260,7 +1505,275 @@
     drawStats();
 
     // =========================================================================
-    // 8. Interactive Mission Sheet Checker
+    // 8. 7th Grade: Signed Rational Numbers (RF Link Budget)
+    // =========================================================================
+    const lbTx = document.getElementById('lbTx');
+    const lbAir = document.getElementById('lbAir');
+    const lbWall = document.getElementById('lbWall');
+    const lbCanvas = document.getElementById('lbCanvas');
+    const lc = lbCanvas.getContext('2d');
+
+    function drawLinkBudget() {
+      const tx = Number(lbTx.value);
+      const air = Number(lbAir.value);
+      const wall = Number(lbWall.value);
+      const rx = tx - air - wall;
+      const floor = -82;
+      const margin = rx - floor;
+
+      document.getElementById('lbTxLbl').textContent = `+${tx} dBm`;
+      document.getElementById('lbAirLbl').textContent = `−${air} dB`;
+
+      const W = lbCanvas.width, H = lbCanvas.height;
+      const padL = 44, padR = 44, pw = W - padL - padR, midY = 58;
+      const xOf = (v) => padL + ((Math.max(-110, Math.min(30, v)) + 110) / 140) * pw;
+
+      lc.fillStyle = '#080d16'; lc.fillRect(0, 0, W, H);
+      lc.strokeStyle = '#475569'; lc.lineWidth = 2;
+      lc.beginPath(); lc.moveTo(padL, midY); lc.lineTo(W - padR, midY); lc.stroke();
+
+      lc.font = '11px monospace'; lc.textAlign = 'center';
+      for (let v = -100; v <= 20; v += 20) {
+        const x = xOf(v);
+        lc.strokeStyle = '#64748b'; lc.lineWidth = 1.5;
+        lc.beginPath(); lc.moveTo(x, midY - 6); lc.lineTo(x, midY + 6); lc.stroke();
+        lc.fillStyle = '#94a3b8'; lc.fillText(`${v}`, x, midY + 22);
+      }
+
+      // Sensitivity cutoff line (-82 dBm)
+      const xFloor = xOf(floor);
+      lc.strokeStyle = '#f87171'; lc.lineWidth = 2; lc.setLineDash([5, 4]);
+      lc.beginPath(); lc.moveTo(xFloor, 12); lc.lineTo(xFloor, H - 18); lc.stroke();
+      lc.setLineDash([]);
+      lc.fillStyle = '#f87171'; lc.font = 'bold 11px monospace'; lc.textAlign = 'left';
+      lc.fillText('Wi-Fi Cutoff (-82)', xFloor + 5, 22);
+
+      // Step arrows: TX -> after air -> RX
+      const xTx = xOf(tx), xAfterAir = xOf(tx - air), xRx = xOf(rx);
+      lc.strokeStyle = '#38bdf8'; lc.lineWidth = 5;
+      lc.beginPath(); lc.moveTo(xTx, midY - 14); lc.lineTo(xAfterAir, midY - 14); lc.stroke();
+      if (wall > 0) {
+        lc.strokeStyle = '#fb923c'; lc.lineWidth = 5;
+        lc.beginPath(); lc.moveTo(xAfterAir, midY - 14); lc.lineTo(xRx, midY - 14); lc.stroke();
+      }
+      lc.fillStyle = '#4ade80'; lc.beginPath(); lc.arc(xTx, midY - 14, 6, 0, Math.PI * 2); lc.fill();
+      lc.fillStyle = margin >= 0 ? '#4ade80' : '#f87171';
+      lc.beginPath(); lc.arc(xRx, midY, 8, 0, Math.PI * 2); lc.fill();
+      lc.fillStyle = '#f8fafc'; lc.font = 'bold 12px monospace'; lc.textAlign = 'center';
+      lc.fillText(`RX: ${rx} dBm`, xRx, H - 8);
+
+      document.getElementById('lbReadout').innerHTML =
+        `Equation: <code>+${tx} dBm − ${air} dB − ${wall} dB = </code><span class="big-num" style="color:${margin >= 0 ? 'var(--green)' : 'var(--red)'};">${rx} dBm</span><br/>` +
+        `Margin vs. Wi-Fi cutoff (<code>-82 dBm</code>): <code>${rx} − (-82) = ${margin >= 0 ? '+' : ''}${margin} dB</code> — ` +
+        (margin >= 0
+          ? `<strong style="color:var(--green);">✓ CONNECTED! Signal clears the cutoff by ${margin} dB.</strong>`
+          : `<strong style="color:var(--red);">✗ SIGNAL LOST! ${Math.abs(margin)} dB too weak to decode Wi-Fi.</strong>`);
+    }
+    lbTx.addEventListener('input', drawLinkBudget);
+    lbAir.addEventListener('input', drawLinkBudget);
+    lbWall.addEventListener('change', drawLinkBudget);
+    drawLinkBudget();
+
+    // =========================================================================
+    // 9. 7th Grade: Compound Probability & 3x Majority-Vote FEC
+    // =========================================================================
+    const fecP = document.getElementById('fecP');
+    function runFecSim() {
+      const pPct = Number(fecP.value);
+      const p = pPct / 100;
+      document.getElementById('fecPLbl').textContent = `${pPct}%`;
+
+      const pTwo = 3 * p * p * (1 - p);
+      const pThree = p * p * p;
+      const pFailFec = pTwo + pThree;
+      const improvement = p / Math.max(1e-9, pFailFec);
+
+      document.getElementById('fecMathBox').innerHTML =
+        `<strong style="color:var(--purple);">Exact Compound Probability:</strong><br/>` +
+        `Raw single-bit error: <strong>${pPct.toFixed(1)}%</strong> (<code>p = ${p.toFixed(2)}</code>)<br/>` +
+        `2 of 3 flip: <code>3 × p² × (1−p) = ${(pTwo * 100).toFixed(2)}%</code><br/>` +
+        `3 of 3 flip: <code>p³ = ${(pThree * 100).toFixed(2)}%</code><br/>` +
+        `3× FEC error rate: <span class="big-num" style="color:var(--green);">${(pFailFec * 100).toFixed(2)}%</span> (${improvement.toFixed(1)}× safer!)`;
+
+      let rawErr = 0, fecErr = 0;
+      for (let i = 0; i < 100; i++) {
+        const f1 = Math.random() < p ? 1 : 0;
+        const f2 = Math.random() < p ? 1 : 0;
+        const f3 = Math.random() < p ? 1 : 0;
+        if (f1) rawErr++;
+        if (f1 + f2 + f3 >= 2) fecErr++;
+      }
+      document.getElementById('fecSimBox').innerHTML =
+        `<strong style="color:var(--cyan);">Live 100-Bit Radio Test:</strong><br/>` +
+        `Without FEC (1 copy): <strong style="color:var(--red);">${rawErr} / 100</strong> bits corrupted<br/>` +
+        `With 3× Majority FEC: <strong style="color:var(--green);">${fecErr} / 100</strong> bits corrupted<br/>` +
+        `<span style="color:var(--muted);">Errors repaired automatically: <strong>${Math.max(0, rawErr - fecErr)}</strong>! Click again to re-roll!</span>`;
+    }
+    fecP.addEventListener('input', runFecSim);
+    document.getElementById('btnFecSim').addEventListener('click', runFecSim);
+    runFecSim();
+
+    // =========================================================================
+    // 10. 8th Grade: Scientific Notation & Wavelength / Antenna Size
+    // =========================================================================
+    const sciCanvas = document.getElementById('sciCanvas');
+    const ic = sciCanvas.getContext('2d');
+    let sciHz = 2.4e9, sciName = 'Wi-Fi / BLE (2.4 GHz)', sciStr = '2.4 × 10⁹';
+
+    document.querySelectorAll('.sci-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sciHz = Number(btn.dataset.hz);
+        sciName = btn.dataset.name;
+        sciStr = btn.dataset.sci;
+        document.querySelectorAll('.sci-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        drawSci();
+      });
+    });
+
+    function fmtLen(m) {
+      if (m >= 1) return `${m.toFixed(2)} m`;
+      if (m >= 0.01) return `${(m * 100).toFixed(2)} cm`;
+      return `${(m * 1000).toFixed(2)} mm`;
+    }
+
+    function drawSci() {
+      const c = 3.0e8;
+      const lam = c / sciHz;
+      const qtr = lam / 4;
+      const exp = Math.floor(Math.log10(lam));
+      const mant = lam / Math.pow(10, exp);
+
+      const W = sciCanvas.width, H = sciCanvas.height;
+      ic.fillStyle = '#080d16'; ic.fillRect(0, 0, W, H);
+
+      // Draw sine wave showing relative frequency density
+      const cycles = Math.max(1.5, Math.min(18, Math.log10(sciHz / 50e6) * 5.2));
+      ic.strokeStyle = '#38bdf8'; ic.lineWidth = 2.5;
+      ic.beginPath();
+      for (let x = 40; x <= W - 40; x += 2) {
+        const t = (x - 40) / (W - 80);
+        const y = 62 - Math.sin(t * cycles * Math.PI * 2) * 34;
+        if (x === 40) ic.moveTo(x, y); else ic.lineTo(x, y);
+      }
+      ic.stroke();
+
+      // Highlight one wavelength bracket
+      const oneWavePx = (W - 80) / cycles;
+      const bx1 = 40, bx2 = 40 + oneWavePx;
+      ic.strokeStyle = '#facc15'; ic.lineWidth = 2;
+      ic.beginPath();
+      ic.moveTo(bx1, 114); ic.lineTo(bx2, 114);
+      ic.moveTo(bx1, 106); ic.lineTo(bx1, 122);
+      ic.moveTo(bx2, 106); ic.lineTo(bx2, 122);
+      ic.stroke();
+      ic.fillStyle = '#facc15'; ic.font = 'bold 12px monospace'; ic.textAlign = 'left';
+      ic.fillText(`1 Wavelength λ = ${fmtLen(lam)}  |  Quarter-Wave Antenna (λ/4) = ${fmtLen(qtr)}`, bx1 + 4, 134);
+
+      document.getElementById('sciReadout').innerHTML =
+        `Band: <strong>${sciName}</strong>  •  <code>f = ${sciStr} Hz</code><br/>` +
+        `Scientific Notation: <code>λ = (3.0 × 10⁸ m/s) ÷ (${sciStr} Hz) = </code><span class="big-num">${mant.toFixed(2)} × 10<sup>${exp}</sup> m</span> (<code>${fmtLen(lam)}</code>)<br/>` +
+        `Quarter-Wave Antenna (<code>λ ÷ 4</code>): <strong style="color:var(--yellow);">${fmtLen(qtr)}</strong>` +
+        (Math.abs(sciHz - 2.4e9) < 1e7 ? ` — <span style="color:var(--green);">exact size of the tiny 3.1 cm PCB antenna inside the T-Dongle S3!</span>` : '');
+    }
+    drawSci();
+
+    // =========================================================================
+    // 11. 8th Grade: Pythagorean Theorem (I² + Q² & QAM Distance)
+    // =========================================================================
+    const pythCanvas = document.getElementById('pythCanvas');
+    const pc = pythCanvas.getContext('2d');
+    let pythPt = { x: 2.3, y: 1.6 };
+
+    function setPythFromClick(evt) {
+      const r = pythCanvas.getBoundingClientRect();
+      const px = ((evt.clientX - r.left) / r.width) * pythCanvas.width;
+      const py = ((evt.clientY - r.top) / r.height) * pythCanvas.height;
+      const cx = pythCanvas.width / 2, cy = pythCanvas.height / 2, sc = 38;
+      pythPt = {
+        x: Math.max(-4.5, Math.min(4.5, Math.round(((px - cx) / sc) * 10) / 10)),
+        y: Math.max(-4.5, Math.min(4.5, Math.round(((cy - py) / sc) * 10) / 10)),
+      };
+      drawPyth();
+    }
+    pythCanvas.addEventListener('click', setPythFromClick);
+    document.getElementById('btnPyth345').addEventListener('click', () => { pythPt = { x: 3.0, y: 4.0 }; drawPyth(); });
+    document.getElementById('btnPythRand').addEventListener('click', () => {
+      pythPt = {
+        x: Math.round((Math.random() * 7.6 - 3.8) * 10) / 10,
+        y: Math.round((Math.random() * 7.6 - 3.8) * 10) / 10,
+      };
+      drawPyth();
+    });
+
+    function drawPyth() {
+      const W = pythCanvas.width, H = pythCanvas.height;
+      const cx = W / 2, cy = H / 2, sc = 38;
+      pc.fillStyle = '#080d16'; pc.fillRect(0, 0, W, H);
+
+      // Grid
+      pc.strokeStyle = 'rgba(51,65,85,0.45)'; pc.lineWidth = 1;
+      for (let v = -5; v <= 5; v++) {
+        pc.beginPath(); pc.moveTo(cx + v * sc, 12); pc.lineTo(cx + v * sc, H - 12); pc.stroke();
+        pc.beginPath(); pc.moveTo(16, cy - v * sc); pc.lineTo(W - 16, cy - v * sc); pc.stroke();
+      }
+      pc.strokeStyle = '#94a3b8'; pc.lineWidth = 1.6;
+      pc.beginPath(); pc.moveTo(16, cy); pc.lineTo(W - 16, cy); pc.stroke();
+      pc.beginPath(); pc.moveTo(cx, 12); pc.lineTo(cx, H - 12); pc.stroke();
+
+      // Nearest 16-QAM symbol
+      let nearest = ALL_PTS[0], minD = 1e9;
+      for (const p of ALL_PTS) {
+        const d = Math.hypot(pythPt.x - p.x, pythPt.y - p.y);
+        if (d < minD) { minD = d; nearest = p; }
+      }
+
+      // Draw 16-QAM dots
+      for (const p of ALL_PTS) {
+        const x = cx + p.x * sc, y = cy - p.y * sc;
+        const isNear = p === nearest;
+        pc.fillStyle = isNear ? '#4ade80' : 'rgba(56,189,248,0.45)';
+        pc.beginPath(); pc.arc(x, y, isNear ? 7 : 4, 0, Math.PI * 2); pc.fill();
+      }
+
+      // Right triangle from origin to (I, Q)
+      const rx = cx + pythPt.x * sc, ry = cy - pythPt.y * sc;
+      pc.fillStyle = 'rgba(248,113,113,0.14)';
+      pc.beginPath(); pc.moveTo(cx, cy); pc.lineTo(rx, cy); pc.lineTo(rx, ry); pc.closePath(); pc.fill();
+      pc.strokeStyle = '#fb923c'; pc.lineWidth = 2;
+      pc.beginPath(); pc.moveTo(cx, cy); pc.lineTo(rx, cy); pc.lineTo(rx, ry); pc.stroke();
+      pc.strokeStyle = '#f87171'; pc.lineWidth = 2.6;
+      pc.beginPath(); pc.moveTo(cx, cy); pc.lineTo(rx, ry); pc.stroke();
+
+      // Dashed distance to nearest QAM dot
+      const nx = cx + nearest.x * sc, ny = cy - nearest.y * sc;
+      pc.strokeStyle = '#4ade80'; pc.lineWidth = 2; pc.setLineDash([5, 4]);
+      pc.beginPath(); pc.moveTo(rx, ry); pc.lineTo(nx, ny); pc.stroke();
+      pc.setLineDash([]);
+
+      // Received noisy dot
+      pc.fillStyle = '#facc15';
+      pc.beginPath(); pc.arc(rx, ry, 7, 0, Math.PI * 2); pc.fill();
+      pc.fillStyle = '#f8fafc'; pc.font = 'bold 11px monospace'; pc.textAlign = 'left';
+      pc.fillText(`(${pythPt.x}, ${pythPt.y})`, rx + 9, ry - 6);
+
+      const pwr = pythPt.x * pythPt.x + pythPt.y * pythPt.y;
+      const amp = Math.sqrt(pwr);
+      const dx = pythPt.x - nearest.x, dy = pythPt.y - nearest.y;
+
+      document.getElementById('pythReadout').innerHTML =
+        `<strong style="color:var(--red);">1) SDR Power &amp; Amplitude (Right Triangle):</strong><br/>` +
+        `Received Point: <code>(I = ${pythPt.x}, Q = ${pythPt.y})</code><br/>` +
+        `SDR Power <code>I² + Q²</code>: <code>(${pythPt.x})² + (${pythPt.y})² = </code><strong style="color:var(--yellow);">${pwr.toFixed(2)}</strong><br/>` +
+        `Wave Amplitude <code>c = √(I² + Q²)</code>: <span class="big-num">${amp.toFixed(2)}</span><br/><br/>` +
+        `<strong style="color:var(--green);">2) Wi-Fi Nearest-Symbol Decoder:</strong><br/>` +
+        `Closest 16-QAM dot: <code>(${nearest.x}, ${nearest.y})</code> → bits <strong style="color:var(--green);">${nearest.bits}</strong><br/>` +
+        `Distance <code>d = √((${dx.toFixed(1)})² + (${dy.toFixed(1)})²) = <strong>${minD.toFixed(2)}</strong></code>`;
+    }
+    drawPyth();
+
+    // =========================================================================
+    // 12. Interactive Mission Sheet Checker
     // =========================================================================
     const cards = Array.from(document.querySelectorAll('.mission-card'));
     function updateMissionScore() {
@@ -1277,7 +1790,9 @@
       function check() {
         const raw = input.value.trim().replace(/,/g, '');
         if (!raw) return;
-        const ok = (mode === 'exact') ? (raw === expected) : (Number(raw) === Number(expected));
+        const ok = (mode === 'exact')
+          ? (raw === expected)
+          : (Math.abs(Number(raw) - Number(expected)) <= Number(mode || 0));
         if (ok) {
           card.classList.add('solved');
           fb.style.color = 'var(--green)';
