@@ -1,0 +1,1298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Why do I need math? Interactive California 4th, 5th, and 6th grade math playground and printable classroom mission sheet powered by real Wi-Fi, Bluetooth, and T-Dongle S3 SDR radio!" />
+  <title>T-Dongle S3 — Why Do I Need Math? (4th–6th Grade CA Math in Real Radio)</title>
+  <style>
+    :root {
+      --bg: #0b111b;
+      --panel: #131c2b;
+      --panel-2: #192438;
+      --border: #283650;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #4ade80;
+      --yellow: #facc15;
+      --orange: #fb923c;
+      --red: #f87171;
+      --purple: #c084fc;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.9em;
+      color: #7dd3fc;
+    }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(11, 17, 27, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .brand {
+      font-weight: 800;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--orange);
+      box-shadow: 0 0 10px var(--orange);
+      display: inline-block;
+    }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.9rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .container { max-width: 1120px; margin: 0 auto; padding: 24px 20px 80px; }
+    .hero {
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: linear-gradient(135deg, #131c2b 0%, #241b35 55%, #12282e 100%);
+      padding: 26px 28px;
+      margin-bottom: 18px;
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 1.95rem; }
+    .hero p { margin: 0 0 14px; color: var(--muted); max-width: 840px; font-size: 1.02rem; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 12px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 700;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.72);
+    }
+    .pill.g4 { color: var(--green); border-color: rgba(74,222,128,0.45); }
+    .pill.g5 { color: var(--cyan); border-color: rgba(56,189,248,0.45); }
+    .pill.g6 { color: var(--yellow); border-color: rgba(250,204,21,0.45); }
+    .pill.ca { color: var(--orange); border-color: rgba(251,146,60,0.45); }
+
+    /* Grade Filter Bar */
+    .filter-bar {
+      position: sticky;
+      top: 50px;
+      z-index: 40;
+      background: rgba(19, 28, 43, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 16px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .filter-btn {
+      background: #0f172a;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .filter-btn:hover { color: var(--text); border-color: var(--cyan); }
+    .filter-btn.active[data-grade="all"] {
+      background: rgba(251, 146, 60, 0.22); border-color: var(--orange); color: #fed7aa;
+    }
+    .filter-btn.active[data-grade="4"] {
+      background: rgba(74, 222, 128, 0.22); border-color: var(--green); color: var(--green);
+    }
+    .filter-btn.active[data-grade="5"] {
+      background: rgba(56, 189, 248, 0.22); border-color: var(--cyan); color: #7dd3fc;
+    }
+    .filter-btn.active[data-grade="6"] {
+      background: rgba(250, 204, 21, 0.22); border-color: var(--yellow); color: var(--yellow);
+    }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 22px;
+    }
+    section.hidden-grade, .mission-card.hidden-grade, tr.hidden-grade { display: none !important; }
+    section h2 {
+      margin: 0 0 8px;
+      font-size: 1.38rem;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .grade-tag {
+      font-size: 0.76rem;
+      font-weight: 800;
+      padding: 3px 9px;
+      border-radius: 6px;
+      letter-spacing: 0.3px;
+    }
+    .grade-tag.g4 { background: rgba(74,222,128,0.18); color: var(--green); border: 1px solid rgba(74,222,128,0.4); }
+    .grade-tag.g5 { background: rgba(56,189,248,0.18); color: var(--cyan); border: 1px solid rgba(56,189,248,0.4); }
+    .grade-tag.g6 { background: rgba(250,204,21,0.18); color: var(--yellow); border: 1px solid rgba(250,204,21,0.4); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin: 10px 0 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    button.ui-btn {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.ui-btn:hover { border-color: var(--cyan); }
+    button.ui-btn.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--cyan);
+      color: #7dd3fc;
+    }
+    button.ui-btn.orange {
+      background: rgba(251, 146, 60, 0.2);
+      border-color: var(--orange);
+      color: #fed7aa;
+    }
+    input[type="range"] { accent-color: var(--cyan); width: 150px; }
+    select.ui-select, input.ans-input {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 0.88rem;
+      font-family: ui-monospace, monospace;
+    }
+    canvas {
+      width: 100%;
+      background: #080d16;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    .callout {
+      border-left: 4px solid var(--orange);
+      background: rgba(251, 146, 60, 0.08);
+      padding: 12px 16px;
+      border-radius: 0 10px 10px 0;
+      margin: 12px 0 0;
+      font-size: 0.92rem;
+    }
+    .big-num {
+      font-family: ui-monospace, monospace;
+      font-size: 1.3rem;
+      font-weight: 800;
+      color: var(--green);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 0.9rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th { background: var(--panel-2); color: #cbd5e1; }
+
+    /* Classroom Mission Cards */
+    .mission-card {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .mission-card.solved {
+      border-color: var(--green);
+      background: rgba(74, 222, 128, 0.06);
+    }
+    .mission-q { font-size: 0.92rem; color: var(--text); margin: 0; }
+    .mission-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .mission-fb { font-size: 0.84rem; font-weight: 700; min-height: 1.2em; }
+    .answer-key {
+      display: none;
+      font-size: 0.84rem;
+      color: var(--yellow);
+      border-top: 1px dashed var(--border);
+      padding-top: 8px;
+    }
+    body.show-keys .answer-key { display: block; }
+    .print-only { display: none; }
+    .print-blank { display: none; }
+
+    /* Clean Ink-Friendly Print Stylesheet for Classroom Mission Sheet */
+    @media print {
+      body { background: #fff !important; color: #111 !important; font-size: 11pt; }
+      nav, .hero, .filter-bar, section.interactive-sec, .no-print { display: none !important; }
+      .container { max-width: 100%; padding: 0; }
+      section#missions, section#standards {
+        background: #fff !important;
+        border: none !important;
+        padding: 0 !important;
+        margin: 0 0 18px !important;
+        page-break-inside: avoid;
+      }
+      section#missions h2, section#standards h2 { color: #000 !important; font-size: 15pt; border-bottom: 2px solid #222; padding-bottom: 4px; }
+      .print-only { display: block !important; }
+      .print-blank {
+        display: block !important;
+        margin-top: 10px;
+        border-bottom: 1px solid #444;
+        height: 20px;
+        font-size: 9.5pt;
+        color: #555;
+      }
+      .grid-3 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .mission-card {
+        background: #fff !important;
+        border: 1px solid #444 !important;
+        color: #111 !important;
+        page-break-inside: avoid;
+      }
+      .mission-q, .mission-card strong, td, th { color: #111 !important; }
+      .grade-tag { border: 1px solid #333 !important; color: #111 !important; background: #eee !important; }
+      .mission-row, .mission-fb { display: none !important; }
+      code { background: #f1f5f9 !important; color: #000 !important; border: 1px solid #cbd5e1 !important; }
+      th { background: #eee !important; }
+      th, td { border: 1px solid #555 !important; padding: 5px 7px; font-size: 9.5pt; }
+      .answer-key { color: #000 !important; border-top-color: #666 !important; }
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand"><span class="dot"></span> T-Dongle S3 — Why Do I Need Math?</div>
+    <div class="nav-links">
+      <a href="index.html">← Main RF Lab</a>
+      <a href="studio/" style="color:#4ade80;">🔌 Web Studio</a>
+      <a href="sdr.html" style="color:#c084fc;">📡 SDR Mode</a>
+      <a href="symbols.html" style="color:#facc15;">🔢 Symbols → Bits</a>
+      <a href="#missions" style="color:#fb923c;">📝 Mission Sheet</a>
+      <a href="#standards">CA Standards</a>
+    </div>
+  </nav>
+
+  <div class="container">
+    <div class="hero">
+      <h1>📐 "Why Do I Need Math?" — Real Radio Edition!</h1>
+      <p>
+        Every time you stream a video on Wi-Fi, pair Bluetooth headphones, or play Hide-and-Seek with the <strong>T-Dongle S3</strong>, your device is running <strong>4th, 5th, and 6th grade math</strong> millions of times per second! Pick your grade below to explore the interactive labs, then try the printable <strong>Classroom Mission Sheet</strong>.
+      </p>
+      <div class="pills">
+        <span class="pill g4">4th Grade: Powers of 10 &amp; Intervals</span>
+        <span class="pill g5">5th Grade: Coordinate Grids (x, y)</span>
+        <span class="pill g6">6th Grade: Negative Numbers, GCF, Ratios &amp; Stats</span>
+        <span class="pill ca">California CCSSM Grades 4–6</span>
+      </div>
+    </div>
+
+    <!-- Sticky Grade Filter Bar -->
+    <div class="filter-bar">
+      <div class="filter-group">
+        <span style="font-size:0.84rem;color:var(--muted);font-weight:700;">Filter by Grade:</span>
+        <button class="filter-btn active" data-grade="all">All Grades (4–6)</button>
+        <button class="filter-btn" data-grade="4">🟢 4th Grade</button>
+        <button class="filter-btn" data-grade="5">🔵 5th Grade</button>
+        <button class="filter-btn" data-grade="6">🟡 6th Grade</button>
+      </div>
+      <div class="filter-group">
+        <a href="#missions" class="ui-btn orange" style="text-decoration:none;display:inline-block;">📝 Jump to Mission Sheet</a>
+        <button id="btnPrintTop" class="ui-btn">🖨️ Print Worksheet</button>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 1. 4TH GRADE: POWERS OF 10 (dB)                                     -->
+    <!-- =================================================================== -->
+    <section id="g4-p10" class="interactive-sec" data-grade="4">
+      <h2>
+        <span class="grade-tag g4">4TH GRADE • 4.NBT.1</span>
+        1. Powers of 10 (×10): How Decibels Shrink Giant Radio Numbers
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Radio signals vary from <strong>huge</strong> (right next to a router) to <strong>tiny</strong> (across the street — a million times weaker!). Instead of writing giant numbers with 12 zeros, engineers count how many times you multiply by <strong>10</strong>. That's what <strong>decibels (dB)</strong> are: every <strong>+10 dB</strong> means <strong>10× more power</strong>!
+      </p>
+      <div class="controls">
+        <label style="font-size:0.88rem;">
+          Stronger Signal (A): <strong id="p10ALbl" style="color:var(--green);">-50 dBm</strong>
+          <input id="p10A" type="range" min="-90" max="-30" step="10" value="-50" />
+        </label>
+        <label style="font-size:0.88rem;">
+          Weaker Signal (B): <strong id="p10BLbl" style="color:var(--cyan);">-80 dBm</strong>
+          <input id="p10B" type="range" min="-90" max="-30" step="10" value="-80" />
+        </label>
+      </div>
+      <div class="card" id="p10Box" style="font-family:ui-monospace,monospace;font-size:0.95rem;line-height:1.8;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 2. 4TH GRADE: NUMBER LINE INTERVALS (WI-FI CHANNELS)                -->
+    <!-- =================================================================== -->
+    <section id="g4-ch" class="interactive-sec" data-grade="4">
+      <h2>
+        <span class="grade-tag g4">4TH GRADE • 4.MD.2</span>
+        2. Number Line Intervals: Why Wi-Fi Channels 1, 6 &amp; 11 Never Collide!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Each Wi-Fi channel is like a highway lane that is <strong>22 MHz wide</strong> (<code>11 MHz</code> left of center and <code>11 MHz</code> right of center), while channel centers are only <strong>5 MHz apart</strong>! Pick two channels below to see their intervals on the 2.4 GHz number line and check if they crash into each other.
+      </p>
+      <div class="controls">
+        <label style="font-size:0.88rem;">
+          Router A:
+          <select id="chSelA" class="ui-select"></select>
+        </label>
+        <label style="font-size:0.88rem;">
+          Router B:
+          <select id="chSelB" class="ui-select"></select>
+        </label>
+        <button class="ui-btn ch-preset" data-a="1" data-b="6">Ch 1 &amp; 6 (Clean ✓)</button>
+        <button class="ui-btn ch-preset" data-a="1" data-b="3">Ch 1 &amp; 3 (Crash!)</button>
+        <button class="ui-btn ch-preset" data-a="6" data-b="11">Ch 6 &amp; 11 (Clean ✓)</button>
+      </div>
+      <canvas id="chCanvas" width="1040" height="165"></canvas>
+      <div id="chReadout" class="card" style="margin-top:10px;font-family:ui-monospace,monospace;font-size:0.92rem;line-height:1.7;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 3. 5TH GRADE: COORDINATE PLANE (x, y) -> WI-FI QAM BITS             -->
+    <!-- =================================================================== -->
+    <section id="g5" class="interactive-sec" data-grade="5">
+      <h2>
+        <span class="grade-tag g5">5TH GRADE • 5.G.1 &amp; 5.G.2</span>
+        3. The (x, y) Coordinate Grid IS How Wi-Fi Sends Secret Codes!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        In 5th grade you learn to plot <code>(x, y)</code> points on a coordinate grid. Believe it or not, <strong>Wi-Fi literally uses a 4×4 coordinate grid</strong> called <strong>16-QAM</strong>! Every time a radio wave arrives, the Wi-Fi chip measures two numbers — <code>x</code> (called <strong>I</strong>) and <code>y</code> (called <strong>Q</strong>) — plots the dot, and reads off <strong>4 bits at once</strong>!
+      </p>
+      <div class="grid-2">
+        <div>
+          <canvas id="gridCanvas" width="460" height="360" style="cursor:pointer;"></canvas>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <h3 style="margin:0;color:var(--cyan);">Coordinate Grid Challenge!</h3>
+              <span id="gridScore" class="pill g5">Streak: 0</span>
+            </div>
+            <div id="gridChallenge" style="font-size:1.05rem;font-weight:700;color:var(--yellow);margin-bottom:10px;"></div>
+            <div id="gridReadout" style="font-family:ui-monospace,monospace;font-size:0.93rem;line-height:1.8;"></div>
+          </div>
+          <div style="margin-top:12px;">
+            <button id="btnNewChallenge" class="ui-btn active">🎲 New Coordinate Challenge</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 4. 6TH GRADE: NEGATIVE NUMBERS & NUMBER LINE                        -->
+    <!-- =================================================================== -->
+    <section id="g6-neg" class="interactive-sec" data-grade="6">
+      <h2>
+        <span class="grade-tag g6">6TH GRADE • 6.NS.5, 6.NS.6 &amp; 6.NS.7</span>
+        4. Negative Numbers: Why -45 dBm Beats -85 dBm!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Kids always ask: <em>"When will I ever compare negative numbers in real life?"</em> Right here! Every Wi-Fi and Bluetooth signal meter on Earth uses negative numbers (<code>dBm</code>). On a number line, <strong>-45 is to the RIGHT of -85</strong>, so <code>-45 &gt; -85</code> — closer to zero means a stronger signal (and "warmer!" in T-Dongle Hide-and-Seek).
+      </p>
+      <div class="controls">
+        <label style="font-size:0.88rem;">
+          Device 1 (📱): <strong id="neg1Lbl" style="color:var(--green);">-52 dBm</strong>
+          <input id="neg1" type="range" min="-95" max="-35" value="-52" />
+        </label>
+        <label style="font-size:0.88rem;">
+          Device 2 (🎧): <strong id="neg2Lbl" style="color:var(--purple);">-78 dBm</strong>
+          <input id="neg2" type="range" min="-95" max="-35" value="-78" />
+        </label>
+      </div>
+      <canvas id="negCanvas" width="1040" height="135"></canvas>
+      <div id="negReadout" style="font-family:ui-monospace,monospace;font-size:0.92rem;margin-top:10px;color:#cbd5e1;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 5. 6TH GRADE: GREATEST COMMON FACTOR (GCF) SAVED OUR WATERFALL!     -->
+    <!-- =================================================================== -->
+    <section id="g6-gcf" class="interactive-sec" data-grade="6">
+      <h2>
+        <span class="grade-tag g6">6TH GRADE • 6.NS.4 (GCF)</span>
+        5. How Greatest Common Factor (GCF) Fixed a Real Bug in Our SDR!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Our Hardware SDR scans <strong>80 radio frequencies</strong> (<code>2402–2481 MHz</code>). When we scanned them in order (<code>+1</code>), periodic Wi-Fi beacons created fake diagonal stripes! To scramble the order <em>and still visit all 80 frequencies</em>, we needed a jump size whose <strong>Greatest Common Factor with 80 is 1</strong> (<code>GCF(step, 80) = 1</code>)!
+      </p>
+      <div class="controls">
+        <span style="font-size:0.86rem;color:var(--muted);font-weight:700;">Try a jump size around the 80-channel circle:</span>
+        <button class="ui-btn gcf-btn" data-step="1">+1 (Linear)</button>
+        <button class="ui-btn gcf-btn" data-step="4">+4 (GCF=4)</button>
+        <button class="ui-btn gcf-btn" data-step="10">+10 (GCF=10)</button>
+        <button class="ui-btn gcf-btn" data-step="20">+20 (GCF=20)</button>
+        <button class="ui-btn gcf-btn active" data-step="29">+29 (GCF=1 ✓)</button>
+        <button class="ui-btn gcf-btn" data-step="37">+37 (GCF=1 ✓)</button>
+      </div>
+      <div class="grid-2" style="align-items:center;">
+        <canvas id="gcfCanvas" width="440" height="320"></canvas>
+        <div class="card" id="gcfReadout" style="font-family:ui-monospace,monospace;font-size:0.94rem;line-height:1.8;"></div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 6. 6TH GRADE: RATIOS, UNIT RATES & DOWNLOAD SPEED                   -->
+    <!-- =================================================================== -->
+    <section id="g6-rates" class="interactive-sec" data-grade="6">
+      <h2>
+        <span class="grade-tag g6">6TH GRADE • 6.RP.2 &amp; 6.RP.3</span>
+        6. Ratios &amp; Unit Rates: Bits, Bytes &amp; Download Time!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        How long does it take to send a file over Bluetooth vs. Wi-Fi? That's pure 6th-grade <strong>unit rates &amp; ratios</strong>:
+        <code>1 Byte = 8 bits</code>, and <code>Time = Total Bits ÷ Bits per Second</code>!
+      </p>
+      <div class="controls">
+        <span style="font-size:0.86rem;color:var(--muted);font-weight:700;">File:</span>
+        <button class="ui-btn file-btn" data-bytes="32000">📷 Dongle LCD (32 KB)</button>
+        <button class="ui-btn file-btn active" data-bytes="1088000">🚀 Firmware App (1.09 MB)</button>
+        <button class="ui-btn file-btn" data-bytes="5000000">🎵 MP3 Song (5 MB)</button>
+        <button class="ui-btn file-btn" data-bytes="50000000">🎬 Short Video (50 MB)</button>
+      </div>
+      <div class="card" id="rateBox" style="font-family:ui-monospace,monospace;font-size:0.92rem;line-height:1.85;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 7. 6TH GRADE: MEAN, MEDIAN & PEAK (AVERAGING NOISY RADIO SWEEPS)    -->
+    <!-- =================================================================== -->
+    <section id="g6-stats" class="interactive-sec" data-grade="6">
+      <h2>
+        <span class="grade-tag g6">6TH GRADE • 6.SP.5</span>
+        7. Mean vs. Median vs. Peak: Taming Noisy Radio Measurements!
+      </h2>
+      <p style="color:var(--muted);margin-top:0;">
+        In SDR Mode, a single Wi-Fi packet lasts less than <code>1 millisecond</code> — so one sweep might jump to <code>-55 dBm</code> while the next 6 sweeps are quiet background noise (<code>-88 dBm</code>). That's why our SDR plots <strong>three different 6th-grade statistics</strong> at once: the <strong>Median</strong> (quiet noise floor), the <strong>Mean</strong> (average energy), and the <strong>Maximum / Peak Hold</strong> (tallest burst)!
+      </p>
+      <div class="controls">
+        <button id="btnStatsQuiet" class="ui-btn">🌙 Quiet Room (No Bursts)</button>
+        <button id="btnStatsBurst" class="ui-btn active">⚡ 1 Wi-Fi Packet Burst</button>
+        <button id="btnStatsBusy" class="ui-btn">🔥 Busy Streaming</button>
+        <button id="btnStatsRand" class="ui-btn">🎲 Roll 7 New Sweeps</button>
+      </div>
+      <canvas id="statsCanvas" width="1040" height="175"></canvas>
+      <div id="statsReadout" class="card" style="margin-top:10px;font-family:ui-monospace,monospace;font-size:0.92rem;line-height:1.8;"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- CLASSROOM MISSION SHEET (INTERACTIVE + PRINTABLE)                   -->
+    <!-- =================================================================== -->
+    <section id="missions">
+      <div class="print-only" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;font-size:10.5pt;margin-bottom:8px;">
+          <span><strong>Name:</strong> _______________________________</span>
+          <span><strong>Grade:</strong> _______</span>
+          <span><strong>Date:</strong> _______________</span>
+        </div>
+        <p style="margin:0 0 6px;font-size:9.5pt;">
+          <strong>T-Dongle S3 RF Lab — "Why Do I Need Math?" Classroom Mission Sheet</strong> (California CCSSM Grades 4–6)
+        </p>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <h2 style="margin:0;">📝 RF Detective Classroom Mission Sheet</h2>
+        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <span id="missionScore" class="pill ca">Solved: 0 / 9</span>
+          <button id="btnToggleKeys" class="ui-btn">👩‍🏫 Teacher Answer Key</button>
+          <button id="btnPrintSheet" class="ui-btn orange">🖨️ Print Mission Sheet</button>
+        </div>
+      </div>
+      <p class="no-print" style="color:var(--muted);margin-top:0;">
+        Solve these real T-Dongle S3 puzzles right on your Chromebook — or click <strong>🖨️ Print Mission Sheet</strong> for a clean, ink-friendly classroom handout! (Use the Grade Filter at the top to print only 4th, 5th, or 6th grade missions.)
+      </p>
+
+      <div class="grid-3" id="missionGrid">
+        <!-- 4th Grade Missions -->
+        <div class="mission-card" data-grade="4" data-ans="100" data-tol="0">
+          <div>
+            <span class="grade-tag g4">4TH GRADE • 4.NBT.1</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 4A (Power Jump):</strong> Your router is <code>-50 dBm</code> in the hallway and <code>-70 dBm</code> in the backyard (a <code>20 dB</code> difference = two hops of <code>10 dB</code>). How many times stronger is the hallway signal?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ times stronger</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="e.g. 100" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>100</code> (two 10 dB hops = <code>10 × 10 = 100×</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="4" data-ans="2448" data-tol="0">
+          <div>
+            <span class="grade-tag g4">4TH GRADE • 4.MD.2</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 4B (Channel Edge):</strong> Wi-Fi Channel 6 is centered at <code>2437 MHz</code> and stretches <code>11 MHz</code> to the right. What is the top frequency (in MHz) of Channel 6?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ MHz</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="MHz" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>2448</code> MHz (<code>2437 + 11 = 2448</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="4" data-ans="1000" data-tol="0">
+          <div>
+            <span class="grade-tag g4">4TH GRADE • 4.NBT.1</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 4C (Super Boost):</strong> A Bluetooth beacon right next to the dongle reads <code>-40 dBm</code>, while one across the gym reads <code>-70 dBm</code> (<code>30 dB</code> apart). How many times stronger is the closer beacon?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ times stronger</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="e.g. 1000" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>1000</code> (three 10 dB hops = <code>10 × 10 × 10 = 1,000×</code>).</div>
+        </div>
+
+        <!-- 5th Grade Missions -->
+        <div class="mission-card" data-grade="5" data-ans="1111" data-tol="exact">
+          <div>
+            <span class="grade-tag g5">5TH GRADE • 5.G.1</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 5A (Decode QAM):</strong> Look at the 16-QAM grid above. What <strong>4-bit code</strong> is sent by the dot at <code>(x = 1, y = 1)</code> in Quadrant I?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ (4 bits)</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="4 bits" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>1111</code> (<code>x = 1 → 11</code>, <code>y = 1 → 11</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="5" data-ans="0000" data-tol="exact">
+          <div>
+            <span class="grade-tag g5">5TH GRADE • 5.G.2</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 5B (Quadrant III):</strong> A Wi-Fi wave lands in the bottom-left corner at <code>(x = -3, y = -3)</code>. What <strong>4-bit code</strong> does that point represent?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ (4 bits)</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="4 bits" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>0000</code> (<code>x = -3 → 00</code>, <code>y = -3 → 00</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="5" data-ans="40" data-tol="0">
+          <div>
+            <span class="grade-tag g5">5TH GRADE • 5.NBT.5</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 5C (Bit Packing):</strong> One 16-QAM symbol carries <code>4 bits</code>. If your Wi-Fi router sends <code>10</code> symbols in a row, how many total bits did it send?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ bits</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="bits" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>40</code> bits (<code>10 symbols × 4 bits/symbol = 40</code>).</div>
+        </div>
+
+        <!-- 6th Grade Missions -->
+        <div class="mission-card" data-grade="6" data-ans="24" data-tol="0">
+          <div>
+            <span class="grade-tag g6">6TH GRADE • 6.NS.7</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 6A (Hide-and-Seek):</strong> You are hunting a hidden BLE tracker. At the door it reads <code>-78 dBm</code>; near the bookshelf it reads <code>-54 dBm</code>. How many dB stronger did it get?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ dB stronger</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="dB" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>24</code> dB (<code>|-54 − (-78)| = 24</code>).</div>
+        </div>
+
+        <div class="mission-card" data-grade="6" data-ans="1" data-tol="0">
+          <div>
+            <span class="grade-tag g6">6TH GRADE • 6.NS.4</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 6B (SDR Coprime Hop):</strong> Our SDR visits all <code>80</code> channels using jump <code>+29</code>. What is <code>GCF(29, 80)</code>?
+            </p>
+          </div>
+          <div class="print-blank">Answer: GCF(29, 80) = ___________________</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="GCF" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>1</code> (29 is prime and doesn't divide 80, so every bin is visited!).</div>
+        </div>
+
+        <div class="mission-card" data-grade="6" data-ans="40" data-tol="0">
+          <div>
+            <span class="grade-tag g6">6TH GRADE • 6.RP.3</span>
+            <p class="mission-q" style="margin-top:8px;">
+              <strong>Mission 6C (Download Time):</strong> A <code>5 MB</code> song is <code>40,000,000 bits</code> (<code>5,000,000 × 8</code>). At Bluetooth's <code>1,000,000 bits/sec</code> (1 Mbps), how many seconds does it take to send?
+            </p>
+          </div>
+          <div class="print-blank">Answer: ___________________ seconds</div>
+          <div class="mission-row">
+            <input class="ans-input" type="text" placeholder="seconds" style="width:110px;" />
+            <button class="ui-btn check-btn">Check</button>
+          </div>
+          <div class="mission-fb"></div>
+          <div class="answer-key"><strong>Key:</strong> <code>40</code> seconds (<code>40,000,000 ÷ 1,000,000 = 40 s</code>).</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TEACHER / PARENT CA STANDARDS CHEAT SHEET                           -->
+    <!-- =================================================================== -->
+    <section id="standards">
+      <h2>📚 California 4th–6th Grade Math Standards Map (CA CCSSM)</h2>
+      <p style="color:var(--muted);margin-top:0;">
+        Quick reference for teachers and parents linking California Common Core Math standards directly to live T-Dongle S3 classroom demos:
+      </p>
+      <table>
+        <thead>
+          <tr><th>Grade</th><th>CA Standard</th><th>Math Concept</th><th>Where It Shows Up on T-Dongle S3</th></tr>
+        </thead>
+        <tbody>
+          <tr data-grade="4">
+            <td><strong>4th</strong></td>
+            <td><code>4.NBT.1</code></td>
+            <td>Place value &amp; <code>×10</code> scaling</td>
+            <td>Decibel power jumps: every <code>+10 dB = 10×</code> stronger radio signal.</td>
+          </tr>
+          <tr data-grade="4">
+            <td><strong>4th</strong></td>
+            <td><code>4.MD.2</code></td>
+            <td>Intervals &amp; number lines</td>
+            <td>22 MHz Wi-Fi channel width (<code>Ch 6 = 2426–2448 MHz</code>) and why Ch 1, 6, 11 don't overlap.</td>
+          </tr>
+          <tr data-grade="5">
+            <td><strong>5th</strong></td>
+            <td><code>5.G.1–2</code></td>
+            <td>Coordinate plane <code>(x, y)</code></td>
+            <td>Wi-Fi 16-QAM / 64-QAM plots <code>(I, Q)</code> coordinates to pack 4–6 bits into one symbol.</td>
+          </tr>
+          <tr data-grade="6">
+            <td><strong>6th</strong></td>
+            <td><code>6.NS.4</code></td>
+            <td>Greatest Common Factor (GCF)</td>
+            <td>Coprime SDR sweep: <code>GCF(29, 80) = 1</code> visits all 80 channels while eliminating diagonal aliasing!</td>
+          </tr>
+          <tr data-grade="6">
+            <td><strong>6th</strong></td>
+            <td><code>6.NS.5–7</code></td>
+            <td>Negative numbers &amp; ordering</td>
+            <td>RSSI signal meters (<code>-45 dBm &gt; -85 dBm</code>) and Distance Radar "Hot &amp; Cold" hide-and-seek.</td>
+          </tr>
+          <tr data-grade="6">
+            <td><strong>6th</strong></td>
+            <td><code>6.RP.2–3</code></td>
+            <td>Ratios, unit rates &amp; conversions</td>
+            <td>Converting Bytes ↔ bits (<code>×8</code>), Mbps transfer speeds, and 185 KB/s USB streaming benchmarks.</td>
+          </tr>
+          <tr data-grade="6">
+            <td><strong>6th</strong></td>
+            <td><code>6.SP.5</code></td>
+            <td>Mean, median &amp; summarizing data</td>
+            <td>Noise floor estimation (median) and RMS averaging windows (<code>8 / 25 / 60</code> sweeps) vs. Peak Hold.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+  (() => {
+    // =========================================================================
+    // 0. Grade Filter Tabs + Print / Answer Key Controls
+    // =========================================================================
+    function applyGradeFilter(grade) {
+      document.querySelectorAll('.filter-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.grade === grade);
+      });
+      document.querySelectorAll('[data-grade]').forEach(el => {
+        if (el.classList.contains('filter-btn')) return;
+        const match = (grade === 'all') || (el.dataset.grade === grade);
+        el.classList.toggle('hidden-grade', !match);
+      });
+    }
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => applyGradeFilter(btn.dataset.grade));
+    });
+    document.getElementById('btnPrintTop').addEventListener('click', () => window.print());
+    document.getElementById('btnPrintSheet').addEventListener('click', () => window.print());
+    const btnKeys = document.getElementById('btnToggleKeys');
+    btnKeys.addEventListener('click', () => {
+      const on = document.body.classList.toggle('show-keys');
+      btnKeys.classList.toggle('active', on);
+      btnKeys.textContent = on ? '🙈 Hide Answer Key' : '👩‍🏫 Teacher Answer Key';
+    });
+
+    // =========================================================================
+    // 1. 4th Grade: Powers of 10 (dB multiplier)
+    // =========================================================================
+    const p10A = document.getElementById('p10A');
+    const p10B = document.getElementById('p10B');
+    function updateP10() {
+      const a = Number(p10A.value), b = Number(p10B.value);
+      document.getElementById('p10ALbl').textContent = `${a} dBm`;
+      document.getElementById('p10BLbl').textContent = `${b} dBm`;
+      const diff = Math.abs(a - b);
+      const steps = Math.round(diff / 10);
+      const mult = Math.pow(10, steps);
+      const stronger = a > b ? 'Signal A' : b > a ? 'Signal B' : 'Tie!';
+      const chain = steps === 0 ? '1× (equal!)' : Array(steps).fill('10').join(' × ') + ` = ${mult.toLocaleString()}×`;
+      document.getElementById('p10Box').innerHTML =
+        `Difference: |${a} − (${b})| = <strong>${diff} dB</strong>  (${steps} hop${steps === 1 ? '' : 's'} of 10 dB)<br/>` +
+        `Power Ratio: <span class="big-num">${chain}</span><br/>` +
+        (a === b
+          ? `Both signals have the exact same strength!`
+          : `<strong>${stronger}</strong> delivers <strong>${mult.toLocaleString()}× more radio energy</strong> to the antenna!`);
+    }
+    p10A.addEventListener('input', updateP10);
+    p10B.addEventListener('input', updateP10);
+    updateP10();
+
+    // =========================================================================
+    // 2. 4th Grade: Wi-Fi Channel Intervals (22 MHz Number Line)
+    // =========================================================================
+    const chSelA = document.getElementById('chSelA');
+    const chSelB = document.getElementById('chSelB');
+    const chCanvas = document.getElementById('chCanvas');
+    const cc = chCanvas.getContext('2d');
+    const chFreq = (ch) => 2407 + ch * 5; // Ch 1 = 2412 .. Ch 11 = 2462
+
+    for (let ch = 1; ch <= 11; ch++) {
+      const optA = new Option(`Ch ${ch} (${chFreq(ch)} MHz)`, String(ch));
+      const optB = new Option(`Ch ${ch} (${chFreq(ch)} MHz)`, String(ch));
+      chSelA.add(optA);
+      chSelB.add(optB);
+    }
+    chSelA.value = '1';
+    chSelB.value = '6';
+
+    document.querySelectorAll('.ch-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        chSelA.value = btn.dataset.a;
+        chSelB.value = btn.dataset.b;
+        drawChannels();
+      });
+    });
+
+    function drawChannels() {
+      const a = Number(chSelA.value), b = Number(chSelB.value);
+      const ca = chFreq(a), cb = chFreq(b);
+      const aLo = ca - 11, aHi = ca + 11;
+      const bLo = cb - 11, bHi = cb + 11;
+      const ovLo = Math.max(aLo, bLo), ovHi = Math.min(aHi, bHi);
+      const overlap = Math.max(0, ovHi - ovLo);
+
+      const W = chCanvas.width, H = chCanvas.height;
+      const padL = 42, padR = 42, pw = W - padL - padR, baseY = 122;
+      const xOf = (f) => padL + ((f - 2398) / 80) * pw; // 2398..2478 MHz
+
+      cc.fillStyle = '#080d16'; cc.fillRect(0, 0, W, H);
+
+      // Axis
+      cc.strokeStyle = '#475569'; cc.lineWidth = 2;
+      cc.beginPath(); cc.moveTo(padL, baseY); cc.lineTo(W - padR, baseY); cc.stroke();
+      cc.fillStyle = '#94a3b8'; cc.font = '11px monospace'; cc.textAlign = 'center';
+      for (let f = 2400; f <= 2475; f += 5) {
+        const x = xOf(f);
+        const major = (f % 10 === 0);
+        cc.strokeStyle = major ? '#64748b' : '#334155';
+        cc.lineWidth = major ? 1.5 : 1;
+        cc.beginPath(); cc.moveTo(x, baseY - (major ? 6 : 3)); cc.lineTo(x, baseY + (major ? 6 : 3)); cc.stroke();
+        if (major) cc.fillText(String(f), x, baseY + 22);
+      }
+      cc.fillStyle = '#64748b'; cc.textAlign = 'right';
+      cc.fillText('MHz', W - padR, baseY + 36);
+
+      // Draw interval bars
+      const drawBand = (lo, hi, center, yTop, h, col, stroke, label) => {
+        const x1 = xOf(lo), x2 = xOf(hi), xc = xOf(center);
+        cc.fillStyle = col; cc.fillRect(x1, yTop, x2 - x1, h);
+        cc.strokeStyle = stroke; cc.lineWidth = 2; cc.strokeRect(x1, yTop, x2 - x1, h);
+        cc.fillStyle = '#f8fafc'; cc.font = 'bold 12px monospace'; cc.textAlign = 'center';
+        cc.fillText(label, xc, yTop + h / 2 + 4);
+      };
+      drawBand(aLo, aHi, ca, 20, 38, 'rgba(56,189,248,0.28)', '#38bdf8', `Router A: Ch ${a} (${aLo}–${aHi})`);
+      drawBand(bLo, bHi, cb, 68, 38, 'rgba(74,222,128,0.26)', '#4ade80', `Router B: Ch ${b} (${bLo}–${bHi})`);
+
+      // Highlight overlap zone if any
+      if (overlap > 0) {
+        const ox1 = xOf(ovLo), ox2 = xOf(ovHi);
+        cc.fillStyle = 'rgba(248,113,113,0.34)';
+        cc.fillRect(ox1, 14, ox2 - ox1, 100);
+        cc.strokeStyle = '#f87171'; cc.lineWidth = 2; cc.setLineDash([5, 4]);
+        cc.strokeRect(ox1, 14, ox2 - ox1, 100);
+        cc.setLineDash([]);
+        cc.fillStyle = '#fecaca'; cc.font = 'bold 11px monospace'; cc.textAlign = 'center';
+        cc.fillText(`COLLISION (${overlap} MHz)`, (ox1 + ox2) / 2, 110);
+      }
+
+      const gap = Math.max(0, Math.max(aLo, bLo) - Math.min(aHi, bHi));
+      document.getElementById('chReadout').innerHTML =
+        `Router A (Ch ${a}): <code>${ca} − 11 = ${aLo} MHz</code> to <code>${ca} + 11 = ${aHi} MHz</code><br/>` +
+        `Router B (Ch ${b}): <code>${cb} − 11 = ${bLo} MHz</code> to <code>${cb} + 11 = ${bHi} MHz</code><br/>` +
+        (overlap > 0
+          ? `<span style="color:var(--red);font-weight:700;">✗ OVERLAP by ${overlap} MHz (${ovLo}–${ovHi} MHz)! Both routers have to wait or interfere with each other.</span>`
+          : `<span style="color:var(--green);font-weight:700;">✓ ZERO OVERLAP! Clean ${gap} MHz guard space between them — both routers can talk at full speed!</span>`);
+    }
+    chSelA.addEventListener('change', drawChannels);
+    chSelB.addEventListener('change', drawChannels);
+    drawChannels();
+
+    // =========================================================================
+    // 3. 5th Grade: Coordinate Plane (x, y) -> 16-QAM Bits
+    // =========================================================================
+    const gridCanvas = document.getElementById('gridCanvas');
+    const gc = gridCanvas.getContext('2d');
+    const COORDS = [-3, -1, 1, 3];
+    const GRAY = ['00', '01', '11', '10'];
+    const ALL_PTS = [];
+    for (let yi = 0; yi < 4; yi++) {
+      for (let xi = 0; xi < 4; xi++) {
+        ALL_PTS.push({ x: COORDS[xi], y: COORDS[yi], bits: GRAY[xi] + GRAY[yi] });
+      }
+    }
+    let selPt = ALL_PTS[10]; // (1, 1) -> 1111
+    let targetPt = ALL_PTS[14]; // (1, 3) -> 1110
+    let gridStreak = 0;
+    let challengeSolved = false;
+
+    function pickNewChallenge() {
+      let next = targetPt;
+      while (next === targetPt) next = ALL_PTS[Math.floor(Math.random() * ALL_PTS.length)];
+      targetPt = next;
+      challengeSolved = false;
+      drawGrid();
+    }
+    document.getElementById('btnNewChallenge').addEventListener('click', pickNewChallenge);
+
+    gridCanvas.addEventListener('click', (evt) => {
+      const r = gridCanvas.getBoundingClientRect();
+      const px = ((evt.clientX - r.left) / r.width) * gridCanvas.width;
+      const py = ((evt.clientY - r.top) / r.height) * gridCanvas.height;
+      const cx = gridCanvas.width / 2, cy = gridCanvas.height / 2, sc = 42;
+      let best = ALL_PTS[0], bestD = 1e9;
+      for (const p of ALL_PTS) {
+        const d = Math.hypot(px - (cx + p.x * sc), py - (cy - p.y * sc));
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      selPt = best;
+      if (selPt === targetPt && !challengeSolved) {
+        challengeSolved = true;
+        gridStreak++;
+        document.getElementById('gridScore').textContent = `Streak: ${gridStreak} 🔥`;
+      }
+      drawGrid();
+    });
+
+    function drawGrid() {
+      const W = gridCanvas.width, H = gridCanvas.height;
+      const cx = W / 2, cy = H / 2, sc = 42;
+      gc.fillStyle = '#080d16'; gc.fillRect(0, 0, W, H);
+
+      gc.strokeStyle = 'rgba(51,65,85,0.45)'; gc.lineWidth = 1;
+      for (let v = -4; v <= 4; v++) {
+        gc.beginPath(); gc.moveTo(cx + v * sc, 16); gc.lineTo(cx + v * sc, H - 16); gc.stroke();
+        gc.beginPath(); gc.moveTo(24, cy - v * sc); gc.lineTo(W - 24, cy - v * sc); gc.stroke();
+      }
+      gc.strokeStyle = '#94a3b8'; gc.lineWidth = 1.8;
+      gc.beginPath(); gc.moveTo(24, cy); gc.lineTo(W - 24, cy); gc.stroke();
+      gc.beginPath(); gc.moveTo(cx, 16); gc.lineTo(cx, H - 16); gc.stroke();
+      gc.fillStyle = '#94a3b8'; gc.font = 'bold 11px monospace';
+      gc.textAlign = 'right'; gc.fillText('x (I) →', W - 26, cy - 6);
+      gc.textAlign = 'left';  gc.fillText('↑ y (Q)', cx + 6, 26);
+      COORDS.forEach(v => {
+        gc.textAlign = 'center'; gc.fillText(String(v), cx + v * sc, cy + 14);
+        gc.textAlign = 'right';  gc.fillText(String(v), cx - 6, cy - v * sc + 4);
+      });
+
+      for (const p of ALL_PTS) {
+        const x = cx + p.x * sc, y = cy - p.y * sc;
+        const isSel = p === selPt;
+        gc.fillStyle = isSel ? '#4ade80' : '#38bdf8';
+        gc.beginPath(); gc.arc(x, y, isSel ? 8.5 : 5.5, 0, Math.PI * 2); gc.fill();
+        gc.fillStyle = isSel ? '#f8fafc' : '#94a3b8';
+        gc.font = isSel ? 'bold 12px monospace' : '10.5px monospace';
+        gc.textAlign = 'center';
+        gc.fillText(p.bits, x, y - 11);
+      }
+
+      const won = selPt === targetPt;
+      document.getElementById('gridChallenge').textContent = won
+        ? `🎉 Nailed it! (${targetPt.x}, ${targetPt.y}) sends ${targetPt.bits}!`
+        : `🎯 Challenge: Click the (x, y) point that sends bits "${targetPt.bits}"!`;
+      document.getElementById('gridReadout').innerHTML =
+        `Selected Point: <strong style="color:#4ade80;">(x = ${selPt.x}, y = ${selPt.y})</strong><br/>` +
+        `Quadrant:       ${selPt.x > 0 ? (selPt.y > 0 ? 'I (+, +)' : 'IV (+, −)') : (selPt.y > 0 ? 'II (−, +)' : 'III (−, −)')}<br/>` +
+        `4-Bit Code:     <span class="big-num">${selPt.bits}</span><br/>` +
+        `<span style="color:var(--muted);">First 2 bits come from x (${selPt.x}), last 2 bits come from y (${selPt.y})!</span>`;
+    }
+    drawGrid();
+
+    // =========================================================================
+    // 4. 6th Grade: Negative Number Line (RSSI Comparison)
+    // =========================================================================
+    const neg1 = document.getElementById('neg1');
+    const neg2 = document.getElementById('neg2');
+    const negCanvas = document.getElementById('negCanvas');
+    const nc = negCanvas.getContext('2d');
+
+    function drawNeg() {
+      const v1 = Number(neg1.value), v2 = Number(neg2.value);
+      document.getElementById('neg1Lbl').textContent = `${v1} dBm`;
+      document.getElementById('neg2Lbl').textContent = `${v2} dBm`;
+
+      const W = negCanvas.width, H = negCanvas.height;
+      const padL = 40, padR = 40, pw = W - padL - padR, midY = 74;
+      const xOf = (v) => padL + ((v + 100) / 70) * pw;
+
+      nc.fillStyle = '#080d16'; nc.fillRect(0, 0, W, H);
+      nc.strokeStyle = '#475569'; nc.lineWidth = 3;
+      nc.beginPath(); nc.moveTo(padL, midY); nc.lineTo(W - padR, midY); nc.stroke();
+
+      nc.fillStyle = '#94a3b8'; nc.font = '11px monospace'; nc.textAlign = 'center';
+      for (let v = -100; v <= -30; v += 10) {
+        const x = xOf(v);
+        nc.strokeStyle = '#64748b'; nc.lineWidth = 1.5;
+        nc.beginPath(); nc.moveTo(x, midY - 7); nc.lineTo(x, midY + 7); nc.stroke();
+        nc.fillText(String(v), x, midY + 24);
+      }
+      nc.fillStyle = '#64748b';
+      nc.textAlign = 'left';  nc.fillText('← Weaker (more negative)', padL, H - 10);
+      nc.textAlign = 'right'; nc.fillText('Stronger (closer to 0) →', W - padR, H - 10);
+
+      const x1 = xOf(v1), x2 = xOf(v2);
+      nc.strokeStyle = 'rgba(250,204,21,0.75)'; nc.lineWidth = 4;
+      nc.beginPath(); nc.moveTo(x1, midY); nc.lineTo(x2, midY); nc.stroke();
+
+      [[x1, v1, '#4ade80', '📱'], [x2, v2, '#c084fc', '🎧']].forEach(([x, v, col, ico]) => {
+        nc.fillStyle = col;
+        nc.beginPath(); nc.arc(x, midY, 8, 0, Math.PI * 2); nc.fill();
+        nc.font = 'bold 14px sans-serif'; nc.textAlign = 'center';
+        nc.fillText(`${ico} ${v}`, x, midY - 18);
+      });
+
+      const cmp = v1 > v2 ? `${v1} > ${v2} → 📱 Device 1 is stronger!` : v2 > v1 ? `${v2} > ${v1} → 🎧 Device 2 is stronger!` : `${v1} = ${v2} → Equal strength!`;
+      document.getElementById('negReadout').innerHTML =
+        `Comparison: <strong style="color:var(--yellow);">${cmp}</strong>  •  Distance on number line: <code>|${v1} − (${v2})| = ${Math.abs(v1 - v2)} dB</code>`;
+    }
+    neg1.addEventListener('input', drawNeg);
+    neg2.addEventListener('input', drawNeg);
+    drawNeg();
+
+    // =========================================================================
+    // 5. 6th Grade: GCF Circle Hopper (mod 80)
+    // =========================================================================
+    const gcfCanvas = document.getElementById('gcfCanvas');
+    const fc = gcfCanvas.getContext('2d');
+    const N_CH = 80;
+    let gcfStep = 29;
+    function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
+
+    document.querySelectorAll('.gcf-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        gcfStep = Number(btn.dataset.step);
+        document.querySelectorAll('.gcf-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        drawGcf();
+      });
+    });
+
+    function drawGcf() {
+      const W = gcfCanvas.width, H = gcfCanvas.height;
+      const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
+      fc.fillStyle = '#080d16'; fc.fillRect(0, 0, W, H);
+
+      const g = gcd(gcfStep, N_CH);
+      const visited = new Set();
+      let cur = 0;
+      const order = [];
+      while (!visited.has(cur)) {
+        visited.add(cur);
+        order.push(cur);
+        cur = (cur + gcfStep) % N_CH;
+      }
+
+      const pt = (i) => {
+        const ang = (i / N_CH) * Math.PI * 2 - Math.PI / 2;
+        return [cx + Math.cos(ang) * R, cy + Math.sin(ang) * R];
+      };
+
+      fc.strokeStyle = g === 1 ? 'rgba(74,222,128,0.28)' : 'rgba(248,113,113,0.55)';
+      fc.lineWidth = g === 1 ? 1.1 : 1.8;
+      fc.beginPath();
+      for (let k = 0; k < Math.min(order.length, 40); k++) {
+        const [x0, y0] = pt(order[k]);
+        const [x1, y1] = pt((order[k] + gcfStep) % N_CH);
+        fc.moveTo(x0, y0); fc.lineTo(x1, y1);
+      }
+      fc.stroke();
+
+      for (let i = 0; i < N_CH; i++) {
+        const [x, y] = pt(i);
+        const hit = visited.has(i);
+        fc.fillStyle = hit ? (g === 1 ? '#4ade80' : '#f87171') : '#334155';
+        fc.beginPath(); fc.arc(x, y, hit ? 3.5 : 2.2, 0, Math.PI * 2); fc.fill();
+      }
+
+      const missed = N_CH - visited.size;
+      document.getElementById('gcfReadout').innerHTML =
+        `Total Radio Bins: <strong>80</strong> (2402–2481 MHz)<br/>` +
+        `Jump Size:        <strong>+${gcfStep}</strong><br/>` +
+        `GCF(${gcfStep}, 80):      <span class="big-num" style="color:${g === 1 ? 'var(--green)' : 'var(--red)'};">${g}</span><br/>` +
+        `Bins Visited:     <strong>${visited.size} / 80</strong> (${missed} missed!)<br/><br/>` +
+        (g === 1
+          ? `<span style="color:var(--green);">✓ Because GCF(${gcfStep}, 80) = 1 (coprime!), jumping +${gcfStep} visits EVERY single frequency while scrambling away diagonal beacon stripes!</span>`
+          : `<span style="color:var(--red);">✗ Stuck in a ${visited.size}-bin loop! Because ${gcfStep} and 80 share a factor of ${g}, you completely miss ${missed} radio channels!</span>`);
+    }
+    drawGcf();
+
+    // =========================================================================
+    // 6. 6th Grade: Ratios & Unit Rates (Download Time)
+    // =========================================================================
+    let fileBytes = 1088000;
+    document.querySelectorAll('.file-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        fileBytes = Number(btn.dataset.bytes);
+        document.querySelectorAll('.file-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        drawRates();
+      });
+    });
+
+    function fmtSec(s) {
+      if (s < 0.1) return `${(s * 1000).toFixed(1)} ms`;
+      if (s < 60) return `${s.toFixed(2)} sec`;
+      return `${(s / 60).toFixed(1)} min`;
+    }
+
+    function drawRates() {
+      const bits = fileBytes * 8;
+      const rows = [
+        ['🔵 BLE 5 (1 Mbps)', 1_000_000],
+        ['🔌 T-Dongle USB Streaming (~1.5 Mbps)', 1_500_000],
+        ['📶 Wi-Fi BPSK — Far Away (6.5 Mbps)', 6_500_000],
+        ['🚀 Wi-Fi 64-QAM — Close Up (65 Mbps)', 65_000_000],
+      ];
+      document.getElementById('rateBox').innerHTML =
+        `File Size: <strong>${fileBytes.toLocaleString()} Bytes</strong> × 8 bits/Byte = <strong style="color:var(--cyan);">${bits.toLocaleString()} bits</strong><br/><br/>` +
+        rows.map(([lbl, bps]) => `${lbl.padEnd(40, ' ')} → <strong style="color:var(--green);">${fmtSec(bits / bps)}</strong>`).join('<br/>');
+    }
+    drawRates();
+
+    // =========================================================================
+    // 7. 6th Grade: Mean vs. Median vs. Peak (Noisy SDR Sweeps)
+    // =========================================================================
+    const statsCanvas = document.getElementById('statsCanvas');
+    const sc = statsCanvas.getContext('2d');
+    let sweeps = [-88, -87, -89, -56, -88, -87, -88];
+
+    function setStatsBtn(activeId) {
+      ['btnStatsQuiet', 'btnStatsBurst', 'btnStatsBusy', 'btnStatsRand'].forEach(id => {
+        document.getElementById(id).classList.toggle('active', id === activeId);
+      });
+    }
+    document.getElementById('btnStatsQuiet').addEventListener('click', () => {
+      sweeps = [-89, -87, -88, -88, -86, -89, -88];
+      setStatsBtn('btnStatsQuiet'); drawStats();
+    });
+    document.getElementById('btnStatsBurst').addEventListener('click', () => {
+      sweeps = [-88, -87, -89, -56, -88, -87, -88];
+      setStatsBtn('btnStatsBurst'); drawStats();
+    });
+    document.getElementById('btnStatsBusy').addEventListener('click', () => {
+      sweeps = [-64, -86, -61, -68, -87, -58, -65];
+      setStatsBtn('btnStatsBusy'); drawStats();
+    });
+    document.getElementById('btnStatsRand').addEventListener('click', () => {
+      sweeps = Array.from({ length: 7 }, () => Math.random() < 0.28 ? -Math.round(54 + Math.random() * 14) : -Math.round(85 + Math.random() * 5));
+      setStatsBtn('btnStatsRand'); drawStats();
+    });
+
+    function drawStats() {
+      const sorted = [...sweeps].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const mean = sweeps.reduce((s, v) => s + v, 0) / sweeps.length;
+      const peak = Math.max(...sweeps);
+
+      const W = statsCanvas.width, H = statsCanvas.height;
+      const padL = 56, padR = 24, padT = 20, padB = 30;
+      const pw = W - padL - padR, ph = H - padT - padB;
+      const yOf = (dbm) => padT + ((-45 - dbm) / 50) * ph; // -45 top .. -95 bottom
+
+      sc.fillStyle = '#080d16'; sc.fillRect(0, 0, W, H);
+
+      // Horizontal dBm guide lines
+      sc.font = '11px monospace'; sc.textAlign = 'right';
+      for (let d = -90; d <= -50; d += 10) {
+        const y = yOf(d);
+        sc.strokeStyle = 'rgba(51,65,85,0.45)'; sc.lineWidth = 1;
+        sc.beginPath(); sc.moveTo(padL, y); sc.lineTo(W - padR, y); sc.stroke();
+        sc.fillStyle = '#64748b'; sc.fillText(`${d}`, padL - 8, y + 4);
+      }
+
+      // Bars for each of the 7 sweeps
+      const slotW = pw / sweeps.length;
+      const barW = slotW * 0.56;
+      sweeps.forEach((v, i) => {
+        const x = padL + i * slotW + (slotW - barW) / 2;
+        const y = yOf(v);
+        const h = (padT + ph) - y;
+        sc.fillStyle = v > -75 ? 'rgba(250,204,21,0.55)' : 'rgba(56,189,248,0.4)';
+        sc.fillRect(x, y, barW, h);
+        sc.strokeStyle = v > -75 ? '#facc15' : '#38bdf8';
+        sc.lineWidth = 1.5; sc.strokeRect(x, y, barW, h);
+        sc.fillStyle = '#e2e8f0'; sc.font = 'bold 11px monospace'; sc.textAlign = 'center';
+        sc.fillText(`${v}`, x + barW / 2, y - 5);
+        sc.fillStyle = '#94a3b8'; sc.font = '11px monospace';
+        sc.fillText(`Sweep ${i + 1}`, x + barW / 2, H - 10);
+      });
+
+      // Overlay lines: Peak, Mean, Median
+      const drawLine = (val, col, label, alignRight) => {
+        const y = yOf(val);
+        sc.strokeStyle = col; sc.lineWidth = 2; sc.setLineDash([6, 4]);
+        sc.beginPath(); sc.moveTo(padL, y); sc.lineTo(W - padR, y); sc.stroke();
+        sc.setLineDash([]);
+        sc.fillStyle = col; sc.font = 'bold 11px monospace';
+        sc.textAlign = alignRight ? 'right' : 'left';
+        sc.fillText(label, alignRight ? W - padR - 4 : padL + 6, y - 4);
+      };
+      drawLine(peak,   '#facc15', `Peak (Max): ${peak} dBm`, false);
+      drawLine(mean,   '#38bdf8', `Mean: ${mean.toFixed(1)} dBm`, true);
+      drawLine(median, '#4ade80', `Median (Floor): ${median} dBm`, false);
+
+      document.getElementById('statsReadout').innerHTML =
+        `Sorted Sweeps: <code>[${sorted.join(', ')}]</code><br/>` +
+        `<strong style="color:var(--green);">Median (middle value): ${median} dBm</strong> — ignores brief spikes, so it measures the true quiet noise floor!<br/>` +
+        `<strong style="color:var(--cyan);">Mean (sum ÷ 7): ${mean.toFixed(1)} dBm</strong> — gets pulled upward whenever Wi-Fi traffic is active.<br/>` +
+        `<strong style="color:var(--yellow);">Peak Hold (max): ${peak} dBm</strong> — catches even a single 1 ms burst so you never miss a transmitter!`;
+    }
+    drawStats();
+
+    // =========================================================================
+    // 8. Interactive Mission Sheet Checker
+    // =========================================================================
+    const cards = Array.from(document.querySelectorAll('.mission-card'));
+    function updateMissionScore() {
+      const solved = cards.filter(c => c.classList.contains('solved')).length;
+      document.getElementById('missionScore').textContent = `Solved: ${solved} / ${cards.length}`;
+    }
+    cards.forEach(card => {
+      const input = card.querySelector('.ans-input');
+      const btn = card.querySelector('.check-btn');
+      const fb = card.querySelector('.mission-fb');
+      const expected = card.dataset.ans;
+      const mode = card.dataset.tol;
+
+      function check() {
+        const raw = input.value.trim().replace(/,/g, '');
+        if (!raw) return;
+        const ok = (mode === 'exact') ? (raw === expected) : (Number(raw) === Number(expected));
+        if (ok) {
+          card.classList.add('solved');
+          fb.style.color = 'var(--green)';
+          fb.textContent = '✓ Correct! Great RF math!';
+        } else {
+          card.classList.remove('solved');
+          fb.style.color = 'var(--orange)';
+          fb.textContent = 'Not quite — try the interactive widget above and check again!';
+        }
+        updateMissionScore();
+      }
+      btn.addEventListener('click', check);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') check(); });
+    });
+  })();
+  </script>
+</body>
+</html>
