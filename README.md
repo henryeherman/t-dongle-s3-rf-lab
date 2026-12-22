@@ -160,6 +160,7 @@ Both `console.py` and `pytest` auto-detect the Espressif USB-Serial/JTAG port
 - `tools/setup.sh` / `tools/requirements.txt` — from-scratch native workspace bootstrapper.
 - `tools/docker-build.sh` — Docker wrapper for `--init`, incremental/pristine builds, `--flash`, and `--shell`.
 - `gui/` — native Rust (`eframe`/`egui`) HD dashboard & controller with pure-Rust Pigweed HDLC RPC client (HD renderers for all 8 RF Lab views, built-in **SDR Spectrum Mode** with linear-power RMS bucket averaging & GPU waterfall, live 160×80 LCD mirror, MCUboot OTA updates, USB Flash Drive switcher, and a local Unix-socket JSON control RPC `--ctl` + spotlight/tutor overlay).
+- `web-studio/` — standalone zero-install **Web Serial Studio** alternative for Chromebooks, Chrome, and Edge (`web-studio/index.html`, `web-studio/js/tdongle_webserial.js`, `web-studio/serve.sh`), kept separate from the static `docs/` pages. Supports both RF Lab (Pigweed HDLC RPC) and 2.4 GHz Hardware SDR Mode directly in the browser.
 - `sdr/` — standalone receive-only **2.4 GHz Hardware SDR Spectrum Analyzer** companion firmware (`2402–2481 MHz`, 80 × 1 MHz bins, 8× peak-detect, coprime anti-aliasing sweep, 96-byte CRC16 `"SDR1"` binary streaming, and MCUboot A/B swapping via `/SD:/apps/sdr.bin` ↔ `rflab.bin`). See [docs/sdr.html](https://henryeherman.github.io/t-dongle-s3-rf-lab/sdr.html).
 - `tools/build-gui.sh` — build, launch, probe, control (`--ctl`), or run guided labs (`lab tour|wifi|sdr`) for Rust Studio.
 - `tools/guided_labs.py` — interactive agent-led tours and hands-on RF Labs that highlight live Studio regions & 2.4 GHz frequency bands.
@@ -173,7 +174,7 @@ Both `console.py` and `pytest` auto-detect the Espressif USB-Serial/JTAG port
 
 ## Pre-Built Studio Releases (macOS Apple Silicon, macOS Intel, Linux & Chromebook Web Serial)
 
-- **Chromebook / Chrome / Edge (Zero-Install Web Serial Studio):** Open [https://henryeherman.github.io/t-dongle-s3-rf-lab/studio.html](https://henryeherman.github.io/t-dongle-s3-rf-lab/studio.html), plug in your T-Dongle S3, and click **Connect Dongle** (supports both RF Lab Pigweed RPC and 2.4 GHz Hardware SDR Mode!).
+- **Chromebook / Chrome / Edge (Standalone Web Serial Studio):** Serve `web-studio/` locally via `./web-studio/serve.sh` (`http://localhost:8080`) or deploy `web-studio/` to any HTTPS static host.
 - **macOS Apple Silicon (M1/M2/M3/M4):** `T-Dongle-S3-Studio-macos-arm64.zip` from [GitHub Releases](https://github.com/henryeherman/t-dongle-s3-rf-lab/releases)
 - **macOS Intel:** `T-Dongle-S3-Studio-macos-x86_64.zip`
 - **Linux x86_64:** `T-Dongle-S3-Studio-linux-x86_64.tar.gz`
