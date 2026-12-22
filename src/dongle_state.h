@@ -19,7 +19,9 @@ enum class DisplayView : uint8_t {
   kBle = 5,
   kWaterfall = 6,
   kDistance = 7,
-  kCount = 8,
+  kHuntWifi = 8,
+  kHuntBle = 9,
+  kCount = 10,
 };
 
 enum class PetSpecies : uint8_t {
@@ -111,9 +113,33 @@ class DongleState {
         active_view_.load(std::memory_order_acquire));
   }
 
-  void CycleView() {
-    // Cycle order: Pet -> Overview -> Channels -> Waterfall -> APs -> Link -> Distance -> BLE -> Pet.
+  void SetHuntEnabled(bool wifi, bool ble) {
+    hunt_wifi_enabled_.store(wifi, std::memory_order_release);
+    hunt_ble_enabled_.store(ble, std::memory_order_release);
     const DisplayView cur = ActiveView();
+    if ((cur == DisplayView::kHuntWifi && !wifi) ||
+        (cur == DisplayView::kHuntBle && !ble)) {
+      active_view_.store(static_cast<uint8_t>(DisplayView::kPet),
+                         std::memory_order_release);
+    }
+    version_.fetch_add(1, std::memory_order_release);
+  }
+
+  bool HuntWifiEnabled() const {
+    return hunt_wifi_enabled_.load(std::memory_order_acquire);
+  }
+
+  bool HuntBleEnabled() const {
+    return hunt_ble_enabled_.load(std::memory_order_acquire);
+  }
+
+  void CycleView() {
+    // Cycle order: Pet -> Overview -> Channels -> Waterfall -> APs -> Link ->
+    // Distance -> BLE -> [HuntWifi if SD file present] -> [HuntBle if SD file
+    // present] -> Pet.
+    const DisplayView cur = ActiveView();
+    const bool hw = HuntWifiEnabled();
+    const bool hb = HuntBleEnabled();
     DisplayView next = DisplayView::kPet;
     switch (cur) {
       case DisplayView::kPet:
@@ -138,6 +164,13 @@ class DongleState {
         next = DisplayView::kBle;
         break;
       case DisplayView::kBle:
+        next = hw ? DisplayView::kHuntWifi
+                  : (hb ? DisplayView::kHuntBle : DisplayView::kPet);
+        break;
+      case DisplayView::kHuntWifi:
+        next = hb ? DisplayView::kHuntBle : DisplayView::kPet;
+        break;
+      case DisplayView::kHuntBle:
       default:
         next = DisplayView::kPet;
         break;
@@ -198,6 +231,8 @@ class DongleState {
 
  private:
   mutable k_mutex mutex_{};
+  std::atomic<bool> hunt_wifi_enabled_{false};
+  std::atomic<bool> hunt_ble_enabled_{false};
   std::atomic<uint32_t> boot_presses_{0};
   std::atomic<uint32_t> version_{0};
   std::atomic<uint8_t> active_view_{static_cast<uint8_t>(DisplayView::kPet)};

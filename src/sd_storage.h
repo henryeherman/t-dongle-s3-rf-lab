@@ -7,6 +7,7 @@
 #include <functional>
 #include <string_view>
 
+#include "distance_estimator.h"
 #include "dongle_state.h"
 #include "screen.h"
 #include "wifi_analyzer.h"
@@ -42,6 +43,19 @@ struct SdActionResult {
   bool ok = false;
   char message[64] = {};
 };
+
+struct HuntTargetConfig {
+  bool enabled = false;
+  bool autostart = false;
+  DistanceConfig dist{};
+  char label[24] = {};
+};
+
+// Returns persistent SD hunt target configs loaded from /SD:/track_wifi.txt
+// and /SD:/track_ble.txt (automatically refreshed on mount/write/delete).
+HuntTargetConfig GetHuntWifiConfig();
+HuntTargetConfig GetHuntBleConfig();
+void ReloadSdHuntTargets(DongleState* state = nullptr);
 
 // Initializes mutexes and attempts to mount the microSD card at /SD:.
 // Safe to call when no card is inserted (leaves mounted=false).

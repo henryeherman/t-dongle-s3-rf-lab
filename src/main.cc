@@ -765,6 +765,149 @@ void DrawDistance(tdongle::Screen& screen, uint32_t anim_tick) {
   tdongle::DrawMiniText(screen, 62, 70, foot.view(), tdongle::Rgb(150, 175, 185));
 }
 
+void DrawHunt(tdongle::Screen& screen,
+              uint32_t anim_tick,
+              bool is_ble,
+              const tdongle::HuntTargetConfig& hunt) {
+  using tdongle::Font;
+  namespace color = tdongle::color;
+
+  screen.Clear(color::kBlack);
+
+  const tdongle::DistanceSnapshot snap = tdongle::GetDistanceSnapshot();
+  const uint16_t bar_bg =
+      is_ble ? tdongle::Rgb(105, 0, 130) : tdongle::Rgb(145, 65, 0);
+  screen.FillRect(0, 0, tdongle::Screen::kWidth, 16, bar_bg);
+
+  pw::StringBuffer<20> hdr;
+  if (snap.valid) {
+    const std::string_view lbl = std::string_view(snap.target_label).substr(0, 8);
+    const int disp_rssi = std::clamp<int>(snap.rssi_raw, -99, 0);
+    hdr.Format("%c:%-8.*s %3ddB",
+               is_ble ? 'B' : 'W',
+               int(lbl.size()),
+               lbl.data(),
+               disp_rssi);
+  } else {
+    const char* name =
+        hunt.label[0] != '\0' ? hunt.label : hunt.dist.target;
+    const std::string_view clipped = std::string_view(name).substr(0, 10);
+    hdr.Format("HUNT %-10.*s", int(clipped.size()), clipped.data());
+  }
+  screen.DrawText(0, 0, hdr.view(), Font::kSmall, color::kWhite, bar_bg);
+
+  // Left half: animated concentric RF radar (center at 28, 48).
+  constexpr int kCx = 28;
+  constexpr int kCy = 48;
+  const uint16_t dim_grid = tdongle::Rgb(28, 22, 46);
+  screen.FillRect(kCx, kCy - 25, 1, 51, dim_grid);
+  screen.FillRect(kCx - 25, kCy, 51, 1, dim_grid);
+
+  const uint16_t zcol = ZoneColor(snap.zone);
+  const uint16_t dim_ring = tdongle::Rgb(40, 32, 58);
+  const bool near_or_closer =
+      snap.zone == tdongle::DistanceZone::kImmediate ||
+      snap.zone == tdongle::DistanceZone::kNear;
+  const bool mid_or_closer =
+      near_or_closer || snap.zone == tdongle::DistanceZone::kMid;
+
+  DrawCircle(screen, kCx, kCy, 24, snap.valid ? zcol : dim_ring);
+  DrawCircle(screen, kCx, kCy, 16, mid_or_closer ? zcol : dim_ring);
+  DrawCircle(screen, kCx, kCy, 8, near_or_closer ? zcol : dim_ring);
+
+  const int pulse_r = 4 + static_cast<int>(anim_tick % 10u) * 2;
+  DrawCircle(screen, kCx, kCy, pulse_r,
+             is_ble ? tdongle::Rgb(200, 90, 255) : tdongle::Rgb(255, 160, 40));
+
+  if (snap.valid) {
+    const int dot_r =
+        (snap.zone == tdongle::DistanceZone::kImmediate && (anim_tick % 2u == 0u))
+            ? 2
+            : 1;
+    screen.FillRect(kCx - dot_r, kCy - dot_r, dot_r * 2 + 1, dot_r * 2 + 1, zcol);
+  }
+
+  if (!snap.valid) {
+    screen.DrawText(62, 26, "HUNTING..", Font::kSmall,
+                    is_ble ? color::kCyan : color::kYellow);
+    const std::string_view tgt = std::string_view(hunt.dist.target).substr(0, 14);
+    tdongle::DrawMiniText(screen, 62, 46, tgt, color::kWhite);
+    tdongle::DrawMiniText(screen, 62, 62,
+                          is_ble ? "BLE BEACON" : "WIFI AP/CELL",
+                          color::kGray);
+    return;
+  }
+
+  // Right half: big estimated distance in Font::kMedium (15x24).
+  pw::StringBuffer<12> dist_str;
+  if (snap.distance_cm < 1000u) {
+    const unsigned tenths = (snap.distance_cm + 5u) / 10u;
+    dist_str.Format("~%u.%um", tenths / 10u, tenths % 10u);
+  } else {
+    const unsigned whole = (snap.distance_cm + 50u) / 100u;
+    dist_str.Format("~%um", whole);
+  }
+  screen.DrawText(62, 18, dist_str.view(), Font::kMedium, zcol);
+
+  // Proximity zone + trend arrows (or bright HANDOFF! flash for 2.5 s).
+  const uint32_t now_ms = k_uptime_get_32();
+  const bool recent_handoff =
+      (snap.handoff_count > 0) &&
+      ((now_ms - snap.last_handoff_ms) < 2500u);
+  if (recent_handoff) {
+    screen.DrawText(62, 43, "HANDOFF!", Font::kSmall, color::kCyan);
+  } else {
+    const char* zone_short = "FAR  ";
+    if (snap.zone == tdongle::DistanceZone::kImmediate) {
+      zone_short = "HOT!!";
+    } else if (snap.zone == tdongle::DistanceZone::kNear) {
+      zone_short = "WARM ";
+    } else if (snap.zone == tdongle::DistanceZone::kMid) {
+      zone_short = "MID  ";
+    }
+    screen.DrawText(62, 43, zone_short, Font::kSmall, zcol);
+
+    const char* trend_sym = "==";
+    uint16_t trend_col = color::kCyan;
+    if (snap.trend == tdongle::DistanceTrend::kCloser) {
+      trend_sym = "<<";
+      trend_col = color::kGreen;
+    } else if (snap.trend == tdongle::DistanceTrend::kFarther) {
+      trend_sym = ">>";
+      trend_col = tdongle::Rgb(255, 120, 0);
+    }
+    screen.DrawText(132, 43, trend_sym, Font::kSmall, trend_col);
+  }
+
+  // Live proximity bar.
+  constexpr int kBarX = 62;
+  constexpr int kBarY = 61;
+  constexpr int kBarW = 94;
+  constexpr int kBarH = 6;
+  screen.FillRect(kBarX, kBarY, kBarW, kBarH, tdongle::Rgb(26, 32, 36));
+  const int clamped_x10 = std::clamp<int>(snap.rssi_ema_x10, -950, -350);
+  const int fill_w = std::max(2, ((clamped_x10 + 950) * kBarW) / 600);
+  screen.FillRect(kBarX, kBarY, fill_w, kBarH, zcol);
+
+  // Footer: Cell/Mesh count + handoff count when >1 matching node, else band.
+  pw::StringBuffer<24> foot;
+  if (snap.matched_count > 1 || snap.handoff_count > 0) {
+    foot.Format("CELLS:%u HO:%u",
+                unsigned(snap.matched_count),
+                unsigned(snap.handoff_count));
+    tdongle::DrawMiniText(screen, 62, 70, foot.view(), color::kCyan);
+  } else {
+    const unsigned lo = (snap.min_distance_cm + 50u) / 100u;
+    const unsigned hi = std::max(lo + 1u, (snap.max_distance_cm + 50u) / 100u);
+    const char* env_short =
+        snap.env == tdongle::DistanceEnv::kOpen
+            ? "OPEN"
+            : (snap.env == tdongle::DistanceEnv::kDense ? "DENSE" : "INDR");
+    foot.Format("%u-%um %s", lo, hi, env_short);
+    tdongle::DrawMiniText(screen, 62, 70, foot.view(), tdongle::Rgb(150, 175, 185));
+  }
+}
+
 void DrawBle(tdongle::Screen& screen, int scroll_px) {
   using tdongle::Font;
   namespace color = tdongle::color;
@@ -877,6 +1020,14 @@ void DrawCurrentView(tdongle::Screen& screen,
       break;
     case tdongle::DisplayView::kDistance:
       DrawDistance(screen, pet_anim_tick);
+      break;
+    case tdongle::DisplayView::kHuntWifi:
+      DrawHunt(screen, pet_anim_tick, /*is_ble=*/false,
+               tdongle::GetHuntWifiConfig());
+      break;
+    case tdongle::DisplayView::kHuntBle:
+      DrawHunt(screen, pet_anim_tick, /*is_ble=*/true,
+               tdongle::GetHuntBleConfig());
       break;
     case tdongle::DisplayView::kBle:
       DrawBle(screen, ble_scroll_px);
@@ -1052,21 +1203,33 @@ int main() {
           tdongle::RecordRssiSample(top.rssi);
         }
       }
+      // Sync persistent Hunt target override before updating estimator.
+      const auto view = state.ActiveView();
+      if (view == tdongle::DisplayView::kHuntWifi) {
+        const auto h = tdongle::GetHuntWifiConfig();
+        tdongle::SetDistanceHuntOverride(h.enabled, h.dist);
+      } else if (view == tdongle::DisplayView::kHuntBle) {
+        const auto h = tdongle::GetHuntBleConfig();
+        tdongle::SetDistanceHuntOverride(h.enabled, h.dist);
+      } else {
+        tdongle::SetDistanceHuntOverride(false, tdongle::DistanceConfig{});
+      }
       tdongle::UpdateDistanceEstimator(cached_link);
 
       // Trigger background Wi-Fi scan on Pet / Channels / Waterfall / APs /
-      // Distance (when tracking a non-connected Wi-Fi target).
-      const auto view = state.ActiveView();
+      // Distance (when tracking a non-connected Wi-Fi target) / Hunt Wi-Fi.
       const auto dist_cfg = tdongle::GetDistanceConfig();
       const bool dist_needs_wifi_scan =
-          (view == tdongle::DisplayView::kDistance) &&
-          (dist_cfg.kind != tdongle::DistanceTargetKind::kBle) &&
-          (!cached_link.connected ||
-           (dist_cfg.kind == tdongle::DistanceTargetKind::kWifi &&
-            dist_cfg.target[0] != '\0'));
+          (view == tdongle::DisplayView::kHuntWifi) ||
+          ((view == tdongle::DisplayView::kDistance) &&
+           (dist_cfg.kind != tdongle::DistanceTargetKind::kBle) &&
+           (!cached_link.connected ||
+            (dist_cfg.kind == tdongle::DistanceTargetKind::kWifi &&
+             dist_cfg.target[0] != '\0')));
       const bool dist_needs_ble_scan =
-          (view == tdongle::DisplayView::kDistance) &&
-          (dist_cfg.kind == tdongle::DistanceTargetKind::kBle);
+          (view == tdongle::DisplayView::kHuntBle) ||
+          ((view == tdongle::DisplayView::kDistance) &&
+           (dist_cfg.kind == tdongle::DistanceTargetKind::kBle));
 
       const int64_t scan_interval =
           (view == tdongle::DisplayView::kWaterfall)
@@ -1165,7 +1328,9 @@ int main() {
 
     const bool is_animated_view =
         cur_view == tdongle::DisplayView::kPet ||
-        cur_view == tdongle::DisplayView::kDistance;
+        cur_view == tdongle::DisplayView::kDistance ||
+        cur_view == tdongle::DisplayView::kHuntWifi ||
+        cur_view == tdongle::DisplayView::kHuntBle;
     // Animate the pet sprite & distance radar smoothly at ~4 FPS (every 250ms).
     const bool pet_anim_frame = is_animated_view && ((loop_tick % 5u) == 0u);
 
@@ -1197,16 +1362,20 @@ int main() {
       led_rgb px{};
       if (snap.led_override) {
         px = led_rgb{.r = snap.led_r, .g = snap.led_g, .b = snap.led_b};
-      } else if (cur_view == tdongle::DisplayView::kDistance) {
+      } else if (cur_view == tdongle::DisplayView::kDistance ||
+                 cur_view == tdongle::DisplayView::kHuntWifi ||
+                 cur_view == tdongle::DisplayView::kHuntBle) {
         // Hot-or-cold proximity beacon: faster & greener as target gets closer!
         const auto d = tdongle::GetDistanceSnapshot();
+        const bool is_hunt = (cur_view == tdongle::DisplayView::kHuntWifi ||
+                              cur_view == tdongle::DisplayView::kHuntBle);
         uint32_t period = 32;
         uint8_t br = 0, bg = 0, bb = 18;
         if (d.valid) {
           switch (d.zone) {
             case tdongle::DistanceZone::kImmediate:
               period = 6;
-              br = 0; bg = 42; bb = 8;
+              br = is_hunt ? 36 : 0; bg = 48; bb = is_hunt ? 36 : 8;
               break;
             case tdongle::DistanceZone::kNear:
               period = 12;

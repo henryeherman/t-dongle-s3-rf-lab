@@ -17,12 +17,16 @@ namespace {
 K_MUTEX_DEFINE(g_dist_mutex);
 
 DistanceConfig g_cfg{};
+bool g_hunt_override = false;
+DistanceConfig g_hunt_cfg{};
 DistanceSnapshot g_snap{};
 
 bool g_has_ema = false;
 int32_t g_fast_ema_x10 = -700;
 int32_t g_slow_ema_x10 = -700;
 char g_last_key[40] = {};
+uint16_t g_handoffs = 0;
+uint32_t g_last_handoff_ms = 0;
 
 // 10^(k / 20) * 1000 for k = 0..20 (fixed-point LUT; <0.15% interpolation error).
 constexpr std::array<uint16_t, 21> kPow10Frac = {
@@ -178,13 +182,42 @@ void SetDistanceConfig(DistanceTargetKind kind,
   g_cfg.env = env;
   g_cfg.tx_power_1m_dbm = tx_power_1m_dbm;
   CopyStr(g_cfg.target, sizeof(g_cfg.target), target);
-  if (target_changed) {
+  if (target_changed && !g_hunt_override) {
     g_has_ema = false;
     g_last_key[0] = '\0';
+    g_handoffs = 0;
+    g_last_handoff_ms = 0;
     g_snap = DistanceSnapshot{};
     g_snap.env = env;
     g_snap.config_kind = kind;
     g_snap.path_loss_n_x10 = DistancePathLossNx10(env);
+  }
+  k_mutex_unlock(&g_dist_mutex);
+}
+
+void SetDistanceHuntOverride(bool active, const DistanceConfig& hunt_cfg) {
+  k_mutex_lock(&g_dist_mutex, K_FOREVER);
+  const bool changed =
+      (g_hunt_override != active) ||
+      (active && (g_hunt_cfg.kind != hunt_cfg.kind ||
+                  g_hunt_cfg.env != hunt_cfg.env ||
+                  g_hunt_cfg.tx_power_1m_dbm != hunt_cfg.tx_power_1m_dbm ||
+                  std::string_view(g_hunt_cfg.target) !=
+                      std::string_view(hunt_cfg.target)));
+  g_hunt_override = active;
+  if (active) {
+    g_hunt_cfg = hunt_cfg;
+  }
+  if (changed) {
+    const DistanceConfig& eff = g_hunt_override ? g_hunt_cfg : g_cfg;
+    g_has_ema = false;
+    g_last_key[0] = '\0';
+    g_handoffs = 0;
+    g_last_handoff_ms = 0;
+    g_snap = DistanceSnapshot{};
+    g_snap.env = eff.env;
+    g_snap.config_kind = eff.kind;
+    g_snap.path_loss_n_x10 = DistancePathLossNx10(eff.env);
   }
   k_mutex_unlock(&g_dist_mutex);
 }
@@ -197,7 +230,9 @@ DistanceConfig GetDistanceConfig() {
 }
 
 void UpdateDistanceEstimator(const LinkQualityData& link) {
-  const DistanceConfig cfg = GetDistanceConfig();
+  k_mutex_lock(&g_dist_mutex, K_FOREVER);
+  const DistanceConfig cfg = g_hunt_override ? g_hunt_cfg : g_cfg;
+  k_mutex_unlock(&g_dist_mutex);
   const std::string_view filter(cfg.target);
 
   bool found = false;
@@ -206,6 +241,7 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
   char addr[18] = {};
   int8_t raw_rssi = -100;
   int8_t default_p1m = -40;
+  uint8_t matched_count = 0;
 
   if (cfg.kind == DistanceTargetKind::kBle) {
     static BleDeviceEntry devs[kMaxBleDevices];
@@ -215,46 +251,41 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
       if (ContainsCaseInsensitive(d.name, filter) ||
           ContainsCaseInsensitive(d.vendor, filter) ||
           ContainsCaseInsensitive(d.addr_str, filter)) {
-        found = true;
-        is_ble = true;
-        if (d.name[0] != '\0') {
-          CopyStr(label, sizeof(label), d.name);
-        } else if (d.vendor[0] != '\0') {
-          CopyStr(label, sizeof(label), d.vendor);
-        } else {
-          CopyStr(label, sizeof(label), std::string_view(d.addr_str).substr(9));
+        if (matched_count < 255) {
+          ++matched_count;
         }
-        CopyStr(addr, sizeof(addr), d.addr_str);
-        raw_rssi = d.rssi;
-        default_p1m =
-            d.has_tx_power
-                ? static_cast<int8_t>(std::clamp<int>(int(d.tx_power) - 41, -80, -30))
-                : -59;
-        break;
+        if (!found) {
+          found = true;
+          is_ble = true;
+          if (d.name[0] != '\0') {
+            CopyStr(label, sizeof(label), d.name);
+          } else if (d.vendor[0] != '\0') {
+            CopyStr(label, sizeof(label), d.vendor);
+          } else {
+            CopyStr(label, sizeof(label), std::string_view(d.addr_str).substr(9));
+          }
+          CopyStr(addr, sizeof(addr), d.addr_str);
+          raw_rssi = d.rssi;
+          default_p1m =
+              d.has_tx_power
+                  ? static_cast<int8_t>(std::clamp<int>(int(d.tx_power) - 41, -80, -30))
+                  : -59;
+        }
       }
     }
   } else {
-    const bool conn_matches =
-        link.connected &&
-        (cfg.kind == DistanceTargetKind::kAuto ||
-         ContainsCaseInsensitive(link.ssid, filter) ||
-         ContainsCaseInsensitive(link.bssid, filter));
-    if (conn_matches) {
-      found = true;
-      is_ble = false;
-      CopyStr(label, sizeof(label), link.ssid);
-      CopyStr(addr, sizeof(addr), link.bssid);
-      raw_rssi = link.rssi;
-      default_p1m = -40;
-    } else {
-      static ApEntry aps[kMaxAps];
-      const size_t n = GetCachedAps(aps, kMaxAps);
-      for (size_t i = 0; i < n; ++i) {
-        const auto& ap = aps[i];
-        char bssid_str[18] = {};
-        FormatMac(ap.bssid, bssid_str);
-        if (ContainsCaseInsensitive(ap.ssid, filter) ||
-            ContainsCaseInsensitive(bssid_str, filter)) {
+    static ApEntry aps[kMaxAps];
+    const size_t n = GetCachedAps(aps, kMaxAps);
+    for (size_t i = 0; i < n; ++i) {
+      const auto& ap = aps[i];
+      char bssid_str[18] = {};
+      FormatMac(ap.bssid, bssid_str);
+      if (ContainsCaseInsensitive(ap.ssid, filter) ||
+          ContainsCaseInsensitive(bssid_str, filter)) {
+        if (matched_count < 255) {
+          ++matched_count;
+        }
+        if (!found) {
           found = true;
           is_ble = false;
           CopyStr(label, sizeof(label),
@@ -263,9 +294,24 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
           CopyStr(addr, sizeof(addr), bssid_str);
           raw_rssi = ap.rssi;
           default_p1m = -40;
-          break;
         }
       }
+    }
+    const bool conn_matches =
+        link.connected &&
+        (cfg.kind == DistanceTargetKind::kAuto ||
+         (!found && (ContainsCaseInsensitive(link.ssid, filter) ||
+                     ContainsCaseInsensitive(link.bssid, filter))));
+    if (conn_matches) {
+      found = true;
+      is_ble = false;
+      if (matched_count == 0) {
+        matched_count = 1;
+      }
+      CopyStr(label, sizeof(label), link.ssid);
+      CopyStr(addr, sizeof(addr), link.bssid);
+      raw_rssi = link.rssi;
+      default_p1m = -40;
     }
   }
 
@@ -273,6 +319,9 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
   g_snap.env = cfg.env;
   g_snap.config_kind = cfg.kind;
   g_snap.path_loss_n_x10 = DistancePathLossNx10(cfg.env);
+  g_snap.matched_count = matched_count;
+  g_snap.handoff_count = g_handoffs;
+  g_snap.last_handoff_ms = g_last_handoff_ms;
   if (!found) {
     g_snap.valid = false;
     k_mutex_unlock(&g_dist_mutex);
@@ -284,6 +333,11 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
                                             : std::string_view(label));
   const int32_t sample_x10 = static_cast<int32_t>(raw_rssi) * 10;
   if (!g_has_ema || std::strcmp(g_last_key, key) != 0) {
+    if (g_has_ema && g_last_key[0] != '\0') {
+      // Strongest matching node switched -> Cell/Mesh handoff!
+      ++g_handoffs;
+      g_last_handoff_ms = k_uptime_get_32();
+    }
     g_fast_ema_x10 = sample_x10;
     g_slow_ema_x10 = sample_x10;
     g_has_ema = true;
@@ -327,6 +381,9 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
   g_snap.path_loss_n_x10 = static_cast<uint8_t>(n_x10);
   g_snap.zone = ClassifyZone(dist_cm);
   g_snap.trend = trend;
+  g_snap.matched_count = matched_count;
+  g_snap.handoff_count = g_handoffs;
+  g_snap.last_handoff_ms = g_last_handoff_ms;
   ++g_snap.samples;
   k_mutex_unlock(&g_dist_mutex);
 }

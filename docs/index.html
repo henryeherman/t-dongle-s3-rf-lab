@@ -570,6 +570,35 @@
           </div>
         </div>
       </div>
+
+      <div class="card" style="margin-top:16px;border-color:rgba(192,132,252,0.45);">
+        <h3 style="margin:0 0 8px;color:#c084fc;">🎯 Persistent Hunt &amp; Cell/Mesh Handoff Modes (microSD)</h3>
+        <p style="margin:0 0 10px;color:var(--muted);font-size:0.92rem;">
+          Running a classroom scavenger hunt or outdoor field demo with a battery-powered beacon (like a <strong>T-Embed</strong>)?
+          Drop <code>/SD:/track_wifi.txt</code> and/or <code>/SD:/track_ble.txt</code> onto the microSD card (via USB Flash Drive Mode or
+          <code>app/tools/configure-hunt.py</code>). Whenever either file is present, dedicated <strong>Hunt Wi-Fi</strong> and/or
+          <strong>Hunt BLE</strong> modes automatically appear in the <strong>BOOT</strong> button cycle — with a Hot/Cold pulsing LED!
+        </p>
+        <div class="grid-2">
+          <div>
+            <strong style="font-size:0.86rem;color:var(--cyan);">Simple 1-Line or Key=Value File (<code>/SD:/track_ble.txt</code>)</strong>
+            <pre style="margin-top:6px;">target=T-Embed-Beacon
+label=Hidden DUT
+env=open          # open | indoor | dense
+tx_power_1m=-59   # optional 1m calibration
+autostart=1       # boot straight into Hunt Mode!</pre>
+          </div>
+          <div>
+            <strong style="font-size:0.86rem;color:var(--green);">📡 Cell / Mesh Handoff Demo (Prefix Match)</strong>
+            <p style="margin:6px 0 8px;color:var(--muted);font-size:0.88rem;">
+              Place 2 or 3 beacons across a field named <code>CELL-1</code>, <code>CELL-2</code>, <code>CELL-3</code> and set
+              <code>target=CELL-</code>. Each student's T-Dongle S3 automatically locks onto the <strong>strongest nearby cell</strong>,
+              flashes <code>HANDOFF!</code> when switching cells, and displays <code>CELLS:3 HO:2</code> live on the LCD!
+            </p>
+            <pre style="margin:0;">./app/tools/configure-hunt.py --ble CELL- --env open --autostart</pre>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- =================================================================== -->

@@ -61,6 +61,12 @@ struct DistanceSnapshot {
   DistanceZone zone = DistanceZone::kUnknown;
   DistanceTrend trend = DistanceTrend::kSteady;
   uint32_t samples = 0;
+  // Multi-node Cell/Mesh handoff stats (how many visible nodes match the
+  // target filter, how many times the strongest matching node changed, and
+  // the uptime ms of the most recent handoff).
+  uint8_t matched_count = 0;
+  uint16_t handoff_count = 0;
+  uint32_t last_handoff_ms = 0;
 };
 
 const char* DistanceEnvName(DistanceEnv env);
@@ -73,6 +79,11 @@ void SetDistanceConfig(DistanceTargetKind kind,
                        int8_t tx_power_1m_dbm,
                        std::string_view target);
 DistanceConfig GetDistanceConfig();
+
+// Temporarily overrides the active distance target (e.g. while in SD-backed
+// Hunt Wi-Fi or Hunt BLE mode) without clobbering the user's saved Distance
+// mode configuration.
+void SetDistanceHuntOverride(bool active, const DistanceConfig& hunt_cfg);
 
 // Feeds the latest link / cached RF scan data into the estimator.
 void UpdateDistanceEstimator(const LinkQualityData& link);

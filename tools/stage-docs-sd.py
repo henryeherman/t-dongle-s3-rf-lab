@@ -22,6 +22,7 @@ def main() -> int:
         (docs / "index.html", "RF_Lab/index.html"),
         (docs / "sdr.html", "RF_Lab/sdr.html"),
         (docs / "symbols.html", "RF_Lab/symbols.html"),
+        (docs / "math.html", "RF_Lab/math.html"),
         (docs / "EXPLORER_GUIDE.md", "RF_Lab/EXPLORER_GUIDE.md"),
         (docs / "RF_PHY_LAB.md", "RF_Lab/RF_PHY_LAB.md"),
     ]

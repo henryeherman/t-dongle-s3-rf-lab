@@ -18,6 +18,8 @@ enum DisplayView {
   VIEW_BLE = 5;
   VIEW_WATERFALL = 6;
   VIEW_DISTANCE = 7;
+  VIEW_HUNT_WIFI = 8;
+  VIEW_HUNT_BLE = 9;
 }
 
 enum DistanceTargetKind {

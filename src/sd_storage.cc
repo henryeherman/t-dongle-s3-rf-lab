@@ -250,6 +250,8 @@ const char* ViewToName(DisplayView v) {
     case DisplayView::kBle: return "ble";
     case DisplayView::kWaterfall: return "waterfall";
     case DisplayView::kDistance: return "distance";
+    case DisplayView::kHuntWifi: return "hunt_wifi";
+    case DisplayView::kHuntBle: return "hunt_ble";
     default: return "pet";
   }
 }
@@ -263,6 +265,8 @@ bool NameToView(std::string_view s, DisplayView* out) {
   if (s == "ble") { *out = DisplayView::kBle; return true; }
   if (s == "waterfall") { *out = DisplayView::kWaterfall; return true; }
   if (s == "distance") { *out = DisplayView::kDistance; return true; }
+  if (s == "hunt_wifi") { *out = DisplayView::kHuntWifi; return true; }
+  if (s == "hunt_ble") { *out = DisplayView::kHuntBle; return true; }
   return false;
 }
 
@@ -438,14 +442,160 @@ SdActionResult LoadConfigLocked(DongleState& state) {
   return res;
 }
 
+DongleState* g_state_for_hunt = nullptr;
+HuntTargetConfig g_hunt_wifi{};
+HuntTargetConfig g_hunt_ble{};
+
+bool ParseHuntFileLocked(const char* full_path,
+                         DistanceTargetKind kind,
+                         HuntTargetConfig* out) {
+  *out = HuntTargetConfig{};
+  out->dist.kind = kind;
+  out->dist.env = DistanceEnv::kOpen;  // Default open-field for hunts.
+
+  if (!g_status.mounted) {
+    return false;
+  }
+
+  fs_file_t file;
+  fs_file_t_init(&file);
+  if (fs_open(&file, full_path, FS_O_READ) != 0) {
+    return false;
+  }
+
+  char buf[512];
+  const ssize_t n = fs_read(&file, buf, sizeof(buf) - 1);
+  fs_close(&file);
+  if (n <= 0) {
+    return false;
+  }
+  buf[n] = '\0';
+
+  bool has_target = false;
+  char* cursor = buf;
+  while (*cursor != '\0') {
+    char* nl = std::strchr(cursor, '\n');
+    const size_t line_len =
+        (nl != nullptr) ? static_cast<size_t>(nl - cursor) : std::strlen(cursor);
+    std::string_view line = Trim(std::string_view(cursor, line_len));
+    if (!line.empty() && line[0] != '#' && line[0] != ';') {
+      const size_t eq = line.find('=');
+      if (eq == std::string_view::npos) {
+        if (!has_target) {
+          const size_t cp = std::min(line.size(), sizeof(out->dist.target) - 1);
+          std::memcpy(out->dist.target, line.data(), cp);
+          out->dist.target[cp] = '\0';
+          has_target = (cp > 0);
+        }
+      } else {
+        const std::string_view key = Trim(line.substr(0, eq));
+        const std::string_view val = Trim(line.substr(eq + 1));
+        if (key == "target" || key == "ssid" || key == "mac" || key == "name") {
+          const size_t cp = std::min(val.size(), sizeof(out->dist.target) - 1);
+          std::memcpy(out->dist.target, val.data(), cp);
+          out->dist.target[cp] = '\0';
+          has_target = (cp > 0);
+        } else if (key == "label") {
+          const size_t cp = std::min(val.size(), sizeof(out->label) - 1);
+          std::memcpy(out->label, val.data(), cp);
+          out->label[cp] = '\0';
+        } else if (key == "env") {
+          if (val == "open") {
+            out->dist.env = DistanceEnv::kOpen;
+          } else if (val == "dense") {
+            out->dist.env = DistanceEnv::kDense;
+          } else {
+            out->dist.env = DistanceEnv::kIndoor;
+          }
+        } else if (key == "tx_power_1m" || key == "tx_1m") {
+          char tmp[16];
+          const size_t cp = std::min(val.size(), sizeof(tmp) - 1);
+          std::memcpy(tmp, val.data(), cp);
+          tmp[cp] = '\0';
+          const long v = std::strtol(tmp, nullptr, 10);
+          if (v >= -100 && v <= 0) {
+            out->dist.tx_power_1m_dbm = static_cast<int8_t>(v);
+          }
+        } else if (key == "autostart") {
+          out->autostart = (val == "1" || val == "true" || val == "on");
+        }
+      }
+    }
+    if (nl == nullptr) {
+      break;
+    }
+    cursor = nl + 1;
+  }
+
+  out->enabled = has_target;
+  return has_target;
+}
+
+void ReloadHuntFilesLocked(DongleState* state, bool apply_autostart) {
+  const bool w_ok = ParseHuntFileLocked("/SD:/track_wifi.txt",
+                                        DistanceTargetKind::kWifi,
+                                        &g_hunt_wifi);
+  const bool b_ok = ParseHuntFileLocked("/SD:/track_ble.txt",
+                                        DistanceTargetKind::kBle,
+                                        &g_hunt_ble);
+  DongleState* st = (state != nullptr) ? state : g_state_for_hunt;
+  if (st != nullptr) {
+    st->SetHuntEnabled(w_ok, b_ok);
+    if (apply_autostart) {
+      if (b_ok && g_hunt_ble.autostart) {
+        st->SetView(DisplayView::kHuntBle);
+      } else if (w_ok && g_hunt_wifi.autostart) {
+        st->SetView(DisplayView::kHuntWifi);
+      }
+    }
+  }
+  if (w_ok) {
+    PW_LOG_INFO("Loaded /SD:/track_wifi.txt target='%s' env=%s autostart=%d",
+                g_hunt_wifi.dist.target, DistanceEnvName(g_hunt_wifi.dist.env),
+                g_hunt_wifi.autostart ? 1 : 0);
+  }
+  if (b_ok) {
+    PW_LOG_INFO("Loaded /SD:/track_ble.txt target='%s' env=%s autostart=%d",
+                g_hunt_ble.dist.target, DistanceEnvName(g_hunt_ble.dist.env),
+                g_hunt_ble.autostart ? 1 : 0);
+  }
+}
+
+bool IsHuntPath(std::string_view rel_or_full) {
+  return rel_or_full.find("track_wifi.txt") != std::string_view::npos ||
+         rel_or_full.find("track_ble.txt") != std::string_view::npos;
+}
+
 }  // namespace
+
+HuntTargetConfig GetHuntWifiConfig() {
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  const HuntTargetConfig copy = g_hunt_wifi;
+  k_mutex_unlock(&g_sd_mutex);
+  return copy;
+}
+
+HuntTargetConfig GetHuntBleConfig() {
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  const HuntTargetConfig copy = g_hunt_ble;
+  k_mutex_unlock(&g_sd_mutex);
+  return copy;
+}
+
+void ReloadSdHuntTargets(DongleState* state) {
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  ReloadHuntFilesLocked(state, /*apply_autostart=*/false);
+  k_mutex_unlock(&g_sd_mutex);
+}
 
 bool InitSdStorage(DongleState& state) {
   k_mutex_lock(&g_sd_mutex, K_FOREVER);
+  g_state_for_hunt = &state;
   g_status.log_interval_s = kDefaultLogIntervalS;
   const bool ok = MountLocked();
   if (ok) {
     LoadConfigLocked(state);
+    ReloadHuntFilesLocked(&state, /*apply_autostart=*/true);
   }
   k_mutex_unlock(&g_sd_mutex);
   return ok;
@@ -453,7 +603,9 @@ bool InitSdStorage(DongleState& state) {
 
 StorageStatus MountSdStorage() {
   k_mutex_lock(&g_sd_mutex, K_FOREVER);
-  MountLocked();
+  if (MountLocked()) {
+    ReloadHuntFilesLocked(nullptr, /*apply_autostart=*/false);
+  }
   const StorageStatus out = g_status;
   k_mutex_unlock(&g_sd_mutex);
   return out;
@@ -819,6 +971,7 @@ SdActionResult LoadSdConfig(DongleState& state) {
     MountLocked();
   }
   const SdActionResult res = LoadConfigLocked(state);
+  ReloadHuntFilesLocked(&state, /*apply_autostart=*/false);
   k_mutex_unlock(&g_sd_mutex);
   return res;
 }
@@ -1061,6 +1214,7 @@ SdActionResult FinishSdUpload(uint32_t* total_written_out) {
   if (rc == 0) {
     (void)fs_sync(&g_up_file);
   }
+  const bool was_hunt = IsHuntPath(g_up_path);
   CloseUploadLocked();
   if (rc != 0) {
     std::snprintf(res.message, sizeof(res.message), "Flush failed (%d)", rc);
@@ -1068,6 +1222,9 @@ SdActionResult FinishSdUpload(uint32_t* total_written_out) {
     return res;
   }
   RefreshCapacityLocked();
+  if (was_hunt) {
+    ReloadHuntFilesLocked(nullptr, /*apply_autostart=*/false);
+  }
   if (total_written_out != nullptr) {
     *total_written_out = final_bytes;
   }
@@ -1161,6 +1318,9 @@ SdActionResult WriteSdFileChunk(std::string_view rel_path,
   if (len < 256) {
     CloseUploadLocked();
     RefreshCapacityLocked();
+    if (IsHuntPath(rel_path)) {
+      ReloadHuntFilesLocked(nullptr, /*apply_autostart=*/false);
+    }
   }
 
   res.ok = true;
@@ -1192,6 +1352,9 @@ SdActionResult DeleteSdFile(std::string_view rel_path) {
   const int rc = fs_unlink(full_path);
   if (rc == 0) {
     RefreshCapacityLocked();
+    if (IsHuntPath(rel_path)) {
+      ReloadHuntFilesLocked(nullptr, /*apply_autostart=*/false);
+    }
     res.ok = true;
     std::snprintf(res.message, sizeof(res.message), "Deleted %.*s",
                   static_cast<int>(std::min<size_t>(rel_path.size(), 48)),
