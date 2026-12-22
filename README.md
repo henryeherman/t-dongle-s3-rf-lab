@@ -171,10 +171,10 @@ Both `console.py` and `pytest` auto-detect the Espressif USB-Serial/JTAG port
 - `tools/mirror.py` — live LCD mirror (Tkinter GUI, 24-bit ANSI, Web, PNG).
 - `tools/test_rpc.py` — `pytest` live hardware RPC + SD streaming benchmark test suite.
 
-## Pre-Built Studio Releases (macOS Apple Silicon, macOS Intel & Linux)
+## Pre-Built Studio Releases (macOS Apple Silicon, macOS Intel, Linux & Chromebook Web Serial)
 
-Download ready-to-run **T-Dongle S3 Studio** bundles from [GitHub Releases](https://github.com/henryeherman/t-dongle-s3-rf-lab/releases) (built automatically via `.github/workflows/release-studio.yml` on `v*` tags):
-- **macOS Apple Silicon (M1/M2/M3/M4):** `T-Dongle-S3-Studio-macos-arm64.zip`
+- **Chromebook / Chrome / Edge (Zero-Install Web Serial Studio):** Open [https://henryeherman.github.io/t-dongle-s3-rf-lab/studio.html](https://henryeherman.github.io/t-dongle-s3-rf-lab/studio.html), plug in your T-Dongle S3, and click **Connect Dongle** (supports both RF Lab Pigweed RPC and 2.4 GHz Hardware SDR Mode!).
+- **macOS Apple Silicon (M1/M2/M3/M4):** `T-Dongle-S3-Studio-macos-arm64.zip` from [GitHub Releases](https://github.com/henryeherman/t-dongle-s3-rf-lab/releases)
 - **macOS Intel:** `T-Dongle-S3-Studio-macos-x86_64.zip`
 - **Linux x86_64:** `T-Dongle-S3-Studio-linux-x86_64.tar.gz`
 

@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Zero-install Chromebook & Chrome Web Serial Studio for LilyGO T-Dongle S3 — live 2.4 GHz Hardware SDR Waterfall + RF Lab LCD Mirror, Pet, Wi-Fi Channels, BLE & Distance Radar." />
+  <title>T-Dongle S3 — Web Serial Studio (Chromebook / Chrome)</title>
+  <style>
+    :root {
+      --bg: #0b111b;
+      --panel: #131c2b;
+      --panel-2: #192438;
+      --border: #283650;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #4ade80;
+      --yellow: #facc15;
+      --orange: #fb923c;
+      --red: #f87171;
+      --purple: #c084fc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.88em;
+      color: #7dd3fc;
+    }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(11, 17, 27, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .brand {
+      font-weight: 800;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.05rem;
+    }
+    .dot {
+      width: 11px; height: 11px; border-radius: 50%;
+      background: var(--red);
+      display: inline-block;
+    }
+    .dot.rflab { background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .dot.sdr { background: var(--purple); box-shadow: 0 0 10px var(--purple); }
+    .nav-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.88rem; align-items: center; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    button.ui-btn {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.ui-btn:hover:not(:disabled) { border-color: var(--cyan); color: #fff; }
+    button.ui-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.ui-btn.primary {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--cyan);
+      color: #e0f2fe;
+    }
+    button.ui-btn.purple {
+      background: rgba(192, 132, 252, 0.2);
+      border-color: var(--purple);
+      color: #f3e8ff;
+    }
+    button.ui-btn.green {
+      background: rgba(74, 222, 128, 0.18);
+      border-color: var(--green);
+      color: #dcfce7;
+    }
+    button.ui-btn.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--cyan);
+      color: #7dd3fc;
+    }
+    input[type="text"] {
+      background: #0a0f18;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 6px 10px;
+      font-size: 0.88rem;
+    }
+
+    .container { max-width: 1260px; margin: 0 auto; padding: 18px 18px 60px; }
+    .banner {
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      padding: 16px 20px;
+      margin-bottom: 16px;
+    }
+    .banner.warn {
+      border-color: rgba(248, 113, 113, 0.5);
+      background: rgba(248, 113, 113, 0.1);
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .card h3 { margin: 0 0 10px; font-size: 1rem; color: #f8fafc; }
+    .rflab-grid {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) {
+      .rflab-grid { grid-template-columns: 1fr; }
+    }
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+    }
+    canvas {
+      width: 100%;
+      background: #080d16;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    #lcdCanvas {
+      width: 320px;
+      height: 160px;
+      image-rendering: pixelated;
+      margin: 0 auto 8px;
+      border: 2px solid #334155;
+    }
+    .log-box {
+      background: #080d16;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      height: 140px;
+      overflow-y: auto;
+      font-family: ui-monospace, monospace;
+      font-size: 0.78rem;
+      color: #94a3b8;
+    }
+    .mono { font-family: ui-monospace, monospace; }
+    .hidden { display: none !important; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+    th { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand">
+      <span id="statusDot" class="dot"></span>
+      <span>T-Dongle S3 Web Studio</span>
+      <span id="statusText" class="mono" style="font-size:0.84rem;color:var(--muted);">Disconnected</span>
+    </div>
+    <div class="nav-actions">
+      <button id="btnConnect" class="ui-btn primary">🔌 Connect Dongle</button>
+      <button id="btnConnectAny" class="ui-btn" title="Show all serial ports">Any Port...</button>
+      <button id="btnDisconnect" class="ui-btn hidden">Disconnect</button>
+    </div>
+    <div class="nav-links">
+      <a href="index.html">RF Lab Docs</a>
+      <a href="sdr.html" style="color:var(--purple);">SDR Guide</a>
+      <a href="symbols.html" style="color:var(--yellow);">Symbols → Bits</a>
+    </div>
+  </nav>
+
+  <div class="container">
+    <!-- Browser support notice -->
+    <div id="unsupportedBanner" class="banner warn hidden">
+      <strong>Web Serial API not detected in this browser.</strong>
+      Please open this page in <strong>Google Chrome</strong>, <strong>ChromeOS (Chromebook)</strong>, or <strong>Microsoft Edge</strong> over HTTPS.
+    </div>
+
+    <!-- Welcome / Disconnected Card -->
+    <div id="welcomeCard" class="banner">
+      <h2 style="margin:0 0 6px;">Zero-Install Chromebook &amp; Chrome Studio</h2>
+      <p style="margin:0 0 10px;color:var(--muted);">
+        Plug your <strong>LilyGO T-Dongle S3</strong> into a USB port (use a USB-A → USB-C adapter on modern Chromebooks) and click <strong>🔌 Connect Dongle</strong> above.
+        Studio automatically detects whether your dongle is in <strong>RF Lab Mode</strong> (Pigweed RPC) or <strong>2.4 GHz Hardware SDR Mode</strong> (live spectrum &amp; waterfall)!
+      </p>
+      <div style="font-size:0.86rem;color:var(--muted);">
+        Tip: If you're on a school Chromebook where IT blocks USB Serial, you can still explore the interactive simulators on <a href="index.html">Main RF Lab</a>, <a href="sdr.html">SDR Guide</a>, and <a href="symbols.html">Symbols → Bits</a>.
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- SDR SPECTRUM MODE UI                                                -->
+    <!-- =================================================================== -->
+    <div id="sdrPanel" class="hidden">
+      <div class="controls-bar">
+        <strong style="color:var(--cyan);">📡 2.4 GHz HARDWARE SDR</strong>
+        <span id="sdrFps" class="mono" style="color:var(--green);font-weight:700;">0.0 FPS</span>
+        <span id="sdrPeak" class="mono" style="color:var(--yellow);">Peak: --</span>
+        <span id="sdrFloor" class="mono" style="color:var(--muted);">Floor: --</span>
+        <span style="color:var(--muted);font-size:0.84rem;">RX Gain:</span>
+        <button id="btnGainDown" class="ui-btn">−</button>
+        <span id="sdrGain" class="mono" style="font-weight:700;">60 dB</span>
+        <button id="btnGainUp" class="ui-btn">+</button>
+        <button id="btnSdrPause" class="ui-btn">⏸ Pause</button>
+        <button id="btnSdrResetPeaks" class="ui-btn">Reset Peaks</button>
+        <button id="btnSdrLcdMode" class="ui-btn">LCD Mode</button>
+        <button id="btnExitSdr" class="ui-btn" style="margin-left:auto;border-color:var(--yellow);color:var(--yellow);">↩ Return to RF Lab Mode</button>
+      </div>
+      <div class="controls-bar" style="padding:7px 14px;">
+        <span style="font-size:0.83rem;color:var(--muted);">Palette:</span>
+        <button class="ui-btn pal-btn active" data-pal="inferno">Inferno</button>
+        <button class="ui-btn pal-btn" data-pal="turbo">Turbo</button>
+        <button class="ui-btn pal-btn" data-pal="viridis">Viridis</button>
+        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">Power Avg Window:</span>
+        <button class="ui-btn win-btn" data-win="1">1 (Raw)</button>
+        <button class="ui-btn win-btn" data-win="8">8 (~0.8s)</button>
+        <button class="ui-btn win-btn active" data-win="25">25 (~2.5s)</button>
+        <button class="ui-btn win-btn" data-win="60">60 (~6s)</button>
+        <button class="ui-btn win-btn" data-win="120">120 (~12s)</button>
+        <label style="font-size:0.84rem;margin-left:8px;"><input id="chkPeak" type="checkbox" checked /> Peak Hold</label>
+        <label style="font-size:0.84rem;"><input id="chkDecay" type="checkbox" checked /> Decay</label>
+      </div>
+      <canvas id="sdrSpecCanvas" width="1220" height="310"></canvas>
+      <div style="height:8px;"></div>
+      <canvas id="sdrWfCanvas" width="1220" height="290"></canvas>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- RF LAB MODE UI                                                      -->
+    <!-- =================================================================== -->
+    <div id="rflabPanel" class="hidden">
+      <div class="rflab-grid">
+        <!-- Left Sidebar: LCD Mirror + Controls -->
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card">
+            <h3>Live Hardware LCD (160×80)</h3>
+            <canvas id="lcdCanvas" width="160" height="80"></canvas>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;color:var(--muted);">
+              <span id="rfUptime" class="mono">Uptime: --</span>
+              <label><input id="chkMirror" type="checkbox" checked /> Live Mirror</label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>RF Pet &amp; Dongle Controls</h3>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+              <button id="btnKitten" class="ui-btn">🐱 Kitten</button>
+              <button id="btnPuppy" class="ui-btn">🐶 Puppy</button>
+              <button id="btnBoop" class="ui-btn green">🐾 Boop Pet!</button>
+            </div>
+            <div style="display:flex;gap:6px;margin-bottom:10px;">
+              <input id="bannerInput" type="text" placeholder="LCD banner text..." style="flex:1;" />
+              <button id="btnBanner" class="ui-btn">Set</button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+              <button id="btnLedRainbow" class="ui-btn">🌈 Rainbow LED</button>
+              <button id="btnLedCyan" class="ui-btn">Cyan</button>
+              <button id="btnLedPurple" class="ui-btn">Purple</button>
+            </div>
+            <hr style="border:0;border-top:1px solid var(--border);margin:10px 0;" />
+            <button id="btnEnterSdr" class="ui-btn purple" style="width:100%;">📡 Switch to SDR Spectrum Mode</button>
+            <p id="rfNotice" style="font-size:0.8rem;color:var(--yellow);margin:6px 0 0;"></p>
+          </div>
+        </div>
+
+        <!-- Right Main Area: Views + Charts + Scans -->
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;">
+              <span style="font-size:0.84rem;color:var(--muted);font-weight:700;">Dongle View:</span>
+              <button class="ui-btn view-btn" data-view="4">Pet</button>
+              <button class="ui-btn view-btn" data-view="1">Channels</button>
+              <button class="ui-btn view-btn" data-view="6">Waterfall</button>
+              <button class="ui-btn view-btn" data-view="2">Wi-Fi APs</button>
+              <button class="ui-btn view-btn" data-view="7">Distance</button>
+              <button class="ui-btn view-btn" data-view="5">BLE 5</button>
+              <button class="ui-btn view-btn" data-view="0">Overview</button>
+              <button id="btnScanWifi" class="ui-btn primary" style="margin-left:auto;">🔍 Scan Wi-Fi</button>
+              <button id="btnScanBle" class="ui-btn">🔵 Scan BLE</button>
+            </div>
+            <canvas id="chCanvas" width="840" height="220"></canvas>
+            <div id="chSummary" class="mono" style="font-size:0.82rem;color:var(--muted);margin-top:6px;">
+              Click "Scan Wi-Fi" to measure 2.4 GHz channel overlap.
+            </div>
+          </div>
+
+          <div class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <div>
+              <h3>📏 Live Distance Radar ("Hot &amp; Cold")</h3>
+              <div id="distBox" class="mono" style="font-size:0.9rem;color:#cbd5e1;line-height:1.7;">
+                Waiting for distance telemetry...
+              </div>
+            </div>
+            <div>
+              <h3>📶 Top Nearby Signals</h3>
+              <div style="max-height:145px;overflow-y:auto;">
+                <table>
+                  <thead><tr><th>Name / SSID</th><th>Ch / Type</th><th>RSSI</th></tr></thead>
+                  <tbody id="sigTable"><tr><td colspan="3" style="color:var(--muted);">Run a Wi-Fi or BLE scan</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Live Device Logs (HDLC)</h3>
+            <div id="logBox" class="log-box"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { TDongleWebSerial } from './js/tdongle_webserial.js';
+
+    const $ = (id) => document.getElementById(id);
+    if (!TDongleWebSerial.isSupported()) {
+      $('unsupportedBanner').classList.remove('hidden');
+      $('btnConnect').disabled = true;
+      $('btnConnectAny').disabled = true;
+    }
+
+    // -----------------------------------------------------------------------
+    // SDR State & Renderers (Linear-Power RMS Averaging + Auto-Contrast WF)
+    // -----------------------------------------------------------------------
+    const BINS = 80;
+    const WF_ROWS = 150;
+    const sdr = {
+      startMhz: 2402,
+      rxGain: 60,
+      lcdMode: 0,
+      seq: 0,
+      fps: 0,
+      fpsCount: 0,
+      fpsStart: performance.now(),
+      paused: false,
+      palette: 'inferno',
+      rmsWin: 25,
+      showPeak: true,
+      peakDecay: true,
+      bins: new Int8Array(BINS).fill(-92),
+      avg: new Float32Array(BINS).fill(-92),
+      peak: new Float32Array(BINS).fill(-92),
+      floorDbm: -88,
+      wf: [],
+      hoverBin: -1,
+    };
+
+    const PALETTES = {
+      inferno: [[0, [8,10,26]], [0.28, [74,18,118]], [0.55, [196,52,74]], [0.80, [248,148,24]], [1, [252,250,168]]],
+      turbo:   [[0, [20,28,72]], [0.25, [32,150,232]], [0.50, [68,224,128]], [0.75, [248,188,36]], [1, [235,48,36]]],
+      viridis: [[0, [14,12,38]], [0.28, [59,82,139]], [0.55, [33,145,140]], [0.80, [94,201,98]], [1, [253,231,37]]],
+    };
+
+    function mapColor(dbm, floorDbm) {
+      const lo = Math.max(-98, Math.min(-70, floorDbm - 2));
+      const t = Math.max(0, Math.min(1, (dbm - lo) / 34));
+      const stops = PALETTES[sdr.palette] || PALETTES.inferno;
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+        if (t <= t1) {
+          const f = (t - t0) / (t1 - t0);
+          return [
+            Math.round(c0[0] + (c1[0] - c0[0]) * f),
+            Math.round(c0[1] + (c1[1] - c0[1]) * f),
+            Math.round(c0[2] + (c1[2] - c0[2]) * f),
+          ];
+        }
+      }
+      return stops[stops.length - 1][1];
+    }
+
+    function rmsBandDbm(arr, a, b) {
+      let sum = 0;
+      for (let i = a; i < b; i++) sum += Math.pow(10, arr[i] / 10);
+      return 10 * Math.log10(Math.max(1e-12, sum / Math.max(1, b - a)));
+    }
+
+    function onSdrFrame(f) {
+      sdr.fpsCount++;
+      const now = performance.now();
+      if (now - sdr.fpsStart >= 500) {
+        sdr.fps = (sdr.fpsCount * 1000) / (now - sdr.fpsStart);
+        sdr.fpsCount = 0;
+        sdr.fpsStart = now;
+      }
+      sdr.rxGain = f.rxGain;
+      sdr.lcdMode = f.lcdMode;
+      sdr.seq = f.seq;
+      $('sdrFps').textContent = `${sdr.fps.toFixed(1)} FPS`;
+      $('sdrGain').textContent = `${sdr.rxGain} dB`;
+      $('btnSdrLcdMode').textContent = `LCD: ${['Split', 'Waterfall', 'Spectrum'][sdr.lcdMode] || 'Split'}`;
+
+      if (sdr.paused) return;
+
+      sdr.startMhz = f.startMhz;
+      sdr.bins = f.bins;
+      const copy = new Int8Array(f.bins);
+      sdr.wf.unshift(copy);
+      if (sdr.wf.length > WF_ROWS) sdr.wf.pop();
+
+      let peakIdx = 0;
+      const sorted = Array.from(f.bins).sort((a, b) => a - b);
+      sdr.floorDbm = sorted[Math.floor(BINS / 4)];
+      for (let i = 1; i < BINS; i++) if (f.bins[i] > f.bins[peakIdx]) peakIdx = i;
+      $('sdrPeak').textContent = `Peak: ${sdr.startMhz + peakIdx} MHz (${f.bins[peakIdx]} dBm)`;
+      $('sdrFloor').textContent = `Floor: ${sdr.floorDbm} dBm`;
+
+      const win = Math.min(sdr.wf.length, sdr.rmsWin);
+      const decay = sdr.peakDecay ? Math.max(0.04, Math.min(0.45, 1.5 / Math.max(4, sdr.fps))) : 0;
+      for (let i = 0; i < BINS; i++) {
+        let sumMw = 0;
+        for (let r = 0; r < win; r++) sumMw += Math.pow(10, sdr.wf[r][i] / 10);
+        sdr.avg[i] = Math.max(-96, Math.min(-45, 10 * Math.log10(Math.max(1e-12, sumMw / Math.max(1, win)))));
+        const v = Math.max(f.bins[i], sdr.avg[i]);
+        sdr.peak[i] = v >= sdr.peak[i] ? v : Math.max(sdr.avg[i], sdr.peak[i] - decay);
+      }
+      drawSdr();
+    }
+
+    const sdrSpec = $('sdrSpecCanvas');
+    const sdrWf = $('sdrWfCanvas');
+    const sc = sdrSpec.getContext('2d');
+    const wc = sdrWf.getContext('2d');
+
+    function handleHover(canvas, evt) {
+      const r = canvas.getBoundingClientRect();
+      const x = ((evt.clientX - r.left) / r.width) * canvas.width;
+      const padL = 48, padR = 14, pw = canvas.width - padL - padR;
+      const frac = (x - padL) / pw;
+      sdr.hoverBin = (frac >= 0 && frac <= 1) ? Math.round(frac * (BINS - 1)) : -1;
+      if (sdr.wf.length > 0) drawSdr();
+    }
+    sdrSpec.addEventListener('pointermove', (e) => handleHover(sdrSpec, e));
+    sdrWf.addEventListener('pointermove', (e) => handleHover(sdrWf, e));
+    sdrSpec.addEventListener('pointerleave', () => { sdr.hoverBin = -1; });
+    sdrWf.addEventListener('pointerleave', () => { sdr.hoverBin = -1; });
+
+    function drawSdr() {
+      const W = sdrSpec.width, H = sdrSpec.height;
+      const padL = 48, padR = 14, padT = 22, padB = 26;
+      const pw = W - padL - padR, ph = H - padT - padB;
+      const fx = (mhz) => padL + ((mhz - sdr.startMhz) / (BINS - 1)) * pw;
+      const dy = (dbm) => padT + ph - ((Math.max(-96, Math.min(-45, dbm)) + 96) / 51) * ph;
+
+      sc.fillStyle = '#080d16';
+      sc.fillRect(0, 0, W, H);
+
+      const ch1 = rmsBandDbm(sdr.avg, 0, 21);
+      const ch6 = rmsBandDbm(sdr.avg, 25, 46);
+      const ch11 = rmsBandDbm(sdr.avg, 50, 71);
+
+      [['Ch 1', 2412, ch1, 'rgba(56,189,248,0.10)'], ['Ch 6', 2437, ch6, 'rgba(74,222,128,0.10)'], ['Ch 11', 2462, ch11, 'rgba(250,204,21,0.10)']].forEach(([lbl, c, db, col]) => {
+        sc.fillStyle = col;
+        sc.fillRect(fx(c - 10), padT, fx(c + 10) - fx(c - 10), ph);
+        sc.fillStyle = '#cbd5e1';
+        sc.font = '11px monospace';
+        sc.textAlign = 'center';
+        sc.fillText(`${lbl} (${db.toFixed(0)} dBm)`, fx(c), padT - 6);
+      });
+      [2402, 2426, 2480].forEach((f, idx) => {
+        sc.strokeStyle = 'rgba(192,132,252,0.45)';
+        sc.beginPath(); sc.moveTo(fx(f), padT); sc.lineTo(fx(f), padT + ph); sc.stroke();
+        sc.fillStyle = '#d8b4fe'; sc.font = '10px monospace';
+        sc.fillText(`BLE${37 + idx}`, fx(f), padT + 11);
+      });
+
+      sc.strokeStyle = 'rgba(51,65,85,0.45)';
+      sc.fillStyle = '#64748b';
+      sc.textAlign = 'right';
+      [-50, -60, -70, -80, -90].forEach((d) => {
+        const y = dy(d);
+        sc.beginPath(); sc.moveTo(padL, y); sc.lineTo(padL + pw, y); sc.stroke();
+        sc.fillText(String(d), padL - 6, y + 4);
+      });
+
+      // Peak-to-avg ribbon
+      if (sdr.showPeak) {
+        sc.fillStyle = 'rgba(250,204,21,0.12)';
+        sc.beginPath();
+        for (let i = 0; i < BINS; i++) {
+          const x = fx(sdr.startMhz + i), y = dy(sdr.peak[i]);
+          i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
+        }
+        for (let i = BINS - 1; i >= 0; i--) sc.lineTo(fx(sdr.startMhz + i), dy(sdr.avg[i]));
+        sc.closePath(); sc.fill();
+      }
+
+      // Avg filled area
+      sc.fillStyle = 'rgba(56,189,248,0.22)';
+      sc.beginPath();
+      sc.moveTo(fx(sdr.startMhz), padT + ph);
+      for (let i = 0; i < BINS; i++) sc.lineTo(fx(sdr.startMhz + i), dy(sdr.avg[i]));
+      sc.lineTo(fx(sdr.startMhz + BINS - 1), padT + ph);
+      sc.closePath(); sc.fill();
+
+      // Live burst sparks
+      for (let i = 0; i < BINS; i++) {
+        if (sdr.bins[i] > sdr.avg[i] + 3) {
+          const x = fx(sdr.startMhz + i);
+          const [r, g, b] = mapColor(sdr.bins[i], sdr.floorDbm);
+          sc.strokeStyle = `rgba(${r},${g},${b},0.7)`;
+          sc.lineWidth = 2;
+          sc.beginPath(); sc.moveTo(x, dy(sdr.avg[i])); sc.lineTo(x, dy(sdr.bins[i])); sc.stroke();
+          sc.fillStyle = '#f8fafc';
+          sc.beginPath(); sc.arc(x, dy(sdr.bins[i]), 2.2, 0, Math.PI * 2); sc.fill();
+        }
+      }
+
+      // Peak + Avg strokes
+      if (sdr.showPeak) {
+        sc.strokeStyle = '#facc15'; sc.lineWidth = 1.8;
+        sc.beginPath();
+        for (let i = 0; i < BINS; i++) {
+          const x = fx(sdr.startMhz + i), y = dy(sdr.peak[i]);
+          i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
+        }
+        sc.stroke();
+      }
+      sc.strokeStyle = '#38bdf8'; sc.lineWidth = 2.2;
+      sc.beginPath();
+      for (let i = 0; i < BINS; i++) {
+        const x = fx(sdr.startMhz + i), y = dy(sdr.avg[i]);
+        i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
+      }
+      sc.stroke();
+
+      sc.fillStyle = '#94a3b8'; sc.textAlign = 'center'; sc.font = '11px monospace';
+      for (let f = 2405; f <= 2480; f += 10) sc.fillText(String(f), fx(f), H - 8);
+
+      // Waterfall
+      const WW = sdrWf.width, WH = sdrWf.height;
+      wc.fillStyle = '#080d16'; wc.fillRect(0, 0, WW, WH);
+      const cellW = pw / BINS;
+      const cellH = (WH - 16) / WF_ROWS;
+      for (let r = 0; r < sdr.wf.length; r++) {
+        const row = sdr.wf[r];
+        for (let i = 0; i < BINS; i++) {
+          const [cr, cg, cb] = mapColor(row[i], sdr.floorDbm);
+          wc.fillStyle = `rgb(${cr},${cg},${cb})`;
+          wc.fillRect(padL + i * cellW, 8 + r * cellH, cellW + 0.8, cellH + 0.8);
+        }
+      }
+
+      // Synced hover crosshair
+      if (sdr.hoverBin >= 0 && sdr.hoverBin < BINS) {
+        const f = sdr.startMhz + sdr.hoverBin;
+        const x = fx(f);
+        sc.strokeStyle = 'rgba(255,255,255,0.6)'; sc.lineWidth = 1;
+        sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
+        wc.strokeStyle = 'rgba(255,255,255,0.6)'; wc.lineWidth = 1;
+        wc.beginPath(); wc.moveTo(x, 8); wc.lineTo(x, WH - 8); wc.stroke();
+
+        const tip = `${f} MHz | Live: ${sdr.bins[sdr.hoverBin]}  Avg: ${sdr.avg[sdr.hoverBin].toFixed(0)}  Peak: ${sdr.peak[sdr.hoverBin].toFixed(0)} dBm`;
+        sc.font = '11px monospace';
+        const tw = sc.measureText(tip).width + 18;
+        const tx = Math.max(padL + 4, Math.min(padL + pw - tw - 4, x - tw / 2));
+        sc.fillStyle = 'rgba(15,23,42,0.92)';
+        sc.fillRect(tx, padT + 14, tw, 22);
+        sc.strokeStyle = '#38bdf8'; sc.strokeRect(tx, padT + 14, tw, 22);
+        sc.fillStyle = '#e2e8f0'; sc.textAlign = 'center';
+        sc.fillText(tip, tx + tw / 2, padT + 29);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // RF Lab Mode Helpers
+    // -----------------------------------------------------------------------
+    const lcdCtx = $('lcdCanvas').getContext('2d');
+    const chCtx = $('chCanvas').getContext('2d');
+    let pollTimer = null;
+    let currentSpecies = 0;
+
+    function appendLog(line) {
+      const box = $('logBox');
+      const div = document.createElement('div');
+      div.textContent = line;
+      box.appendChild(div);
+      while (box.children.length > 150) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function drawChannelReport(rep) {
+      const W = chCanvas.width, H = chCanvas.height;
+      chCtx.fillStyle = '#080d16'; chCtx.fillRect(0, 0, W, H);
+      const padL = 36, padR = 14, padT = 18, padB = 26;
+      const pw = W - padL - padR, ph = H - padT - padB;
+      const maxScore = Math.max(10, ...rep.channels.map((c) => c.overlapScore));
+      const bw = pw / Math.max(1, rep.channels.length);
+
+      rep.channels.forEach((c, idx) => {
+        const h = (c.overlapScore / maxScore) * ph;
+        const x = padL + idx * bw + 4;
+        const w = Math.max(8, bw - 8);
+        const isBest = c.channel === rep.bestChannel;
+        chCtx.fillStyle = isBest ? '#4ade80' : (c.overlapScore > maxScore * 0.65 ? '#f87171' : '#38bdf8');
+        chCtx.fillRect(x, padT + ph - h, w, h);
+        chCtx.fillStyle = '#cbd5e1'; chCtx.font = '11px monospace'; chCtx.textAlign = 'center';
+        chCtx.fillText(`Ch${c.channel}`, x + w / 2, H - 8);
+        if (c.apCount > 0) chCtx.fillText(String(c.apCount), x + w / 2, padT + ph - h - 4);
+      });
+      $('chSummary').textContent = `Total APs: ${rep.totalAps} • Best Channel: Ch ${rep.bestChannel} • Non-1/6/11 APs: ${rep.nonStandardAps}`;
+    }
+
+    async function rfPollTick() {
+      if (!client || client.mode !== 'rflab' || !client.running) return;
+      try {
+        const st = await client.getStatus();
+        currentSpecies = st.petSpecies;
+        const sec = Math.floor(st.uptimeMs / 1000);
+        $('rfUptime').textContent = `Uptime: ${sec}s • ${st.petMood || ''}`;
+        if ($('chkMirror').checked) {
+          const fb = await client.captureScreen();
+          lcdCtx.putImageData(new ImageData(fb.rgba, fb.width, fb.height), 0, 0);
+        }
+        const dist = await client.getDistanceEstimate();
+        if (dist.valid) {
+          $('distBox').innerHTML =
+            `Target: <strong style="color:#38bdf8;">${dist.targetLabel || dist.targetAddr}</strong> (${dist.isBle ? 'BLE' : 'Wi-Fi'})<br/>` +
+            `Distance: <strong style="color:#4ade80;font-size:1.25rem;">~${(dist.distanceCm / 100).toFixed(1)} m</strong><br/>` +
+            `RSSI: ${dist.rssiRaw} dBm • Zone: ${dist.zone} • Trend: ${dist.trend}`;
+        }
+      } catch (_) {}
+    }
+
+    // -----------------------------------------------------------------------
+    // Connection Lifecycle
+    // -----------------------------------------------------------------------
+    let client = null;
+
+    function setUiDisconnected(msg = 'Disconnected') {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      $('statusDot').className = 'dot';
+      $('statusText').textContent = msg;
+      $('btnConnect').classList.remove('hidden');
+      $('btnConnectAny').classList.remove('hidden');
+      $('btnDisconnect').classList.add('hidden');
+      $('welcomeCard').classList.remove('hidden');
+      $('sdrPanel').classList.add('hidden');
+      $('rflabPanel').classList.add('hidden');
+    }
+
+    async function doConnect(anyPort = false) {
+      try {
+        $('statusText').textContent = 'Connecting...';
+        client = new TDongleWebSerial({
+          onLog: appendLog,
+          onSdrFrame,
+          onDisconnect: () => setUiDisconnected('Disconnected'),
+        });
+        const info = await client.connect({ anyPort });
+        $('btnConnect').classList.add('hidden');
+        $('btnConnectAny').classList.add('hidden');
+        $('btnDisconnect').classList.remove('hidden');
+        $('welcomeCard').classList.add('hidden');
+
+        if (info.mode === 'sdr') {
+          $('statusDot').className = 'dot sdr';
+          $('statusText').textContent = 'SDR Spectrum Mode';
+          $('sdrPanel').classList.remove('hidden');
+          $('rflabPanel').classList.add('hidden');
+          sdr.wf = [];
+          sdr.peak.fill(-92);
+        } else {
+          $('statusDot').className = 'dot rflab';
+          $('statusText').textContent = 'RF Lab Mode';
+          $('rflabPanel').classList.remove('hidden');
+          $('sdrPanel').classList.add('hidden');
+          $('rfNotice').textContent = '';
+          rfPollTick();
+          client.getChannelReport().then(drawChannelReport).catch(() => {});
+          pollTimer = setInterval(rfPollTick, 900);
+        }
+      } catch (err) {
+        setUiDisconnected(`Error: ${err.message || err}`);
+      }
+    }
+
+    $('btnConnect').addEventListener('click', () => doConnect(false));
+    $('btnConnectAny').addEventListener('click', () => doConnect(true));
+    $('btnDisconnect').addEventListener('click', async () => {
+      if (client) await client.disconnect();
+      setUiDisconnected('Disconnected');
+    });
+
+    // SDR controls
+    $('btnGainUp').addEventListener('click', () => client?.sdrCommand('+'));
+    $('btnGainDown').addEventListener('click', () => client?.sdrCommand('-'));
+    $('btnSdrLcdMode').addEventListener('click', () => client?.sdrCommand('m'));
+    $('btnSdrResetPeaks').addEventListener('click', () => {
+      sdr.peak.set(sdr.avg);
+      client?.sdrCommand('c');
+    });
+    $('btnSdrPause').addEventListener('click', () => {
+      sdr.paused = !sdr.paused;
+      $('btnSdrPause').textContent = sdr.paused ? '▶ Resume' : '⏸ Pause';
+    });
+    $('chkPeak').addEventListener('change', (e) => { sdr.showPeak = e.target.checked; });
+    $('chkDecay').addEventListener('change', (e) => { sdr.peakDecay = e.target.checked; });
+    document.querySelectorAll('.pal-btn').forEach((b) => b.addEventListener('click', () => {
+      sdr.palette = b.dataset.pal;
+      document.querySelectorAll('.pal-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+    }));
+    document.querySelectorAll('.win-btn').forEach((b) => b.addEventListener('click', () => {
+      sdr.rmsWin = Number(b.dataset.win);
+      document.querySelectorAll('.win-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+    }));
+    $('btnExitSdr').addEventListener('click', async () => {
+      if (!client) return;
+      $('statusText').textContent = 'Swapping to RF Lab (~30s)...';
+      await client.exitSdrMode();
+      setUiDisconnected('Swapping to RF Lab (~30s) — click Connect when reboot finishes');
+    });
+
+    // RF Lab controls
+    document.querySelectorAll('.view-btn').forEach((b) => b.addEventListener('click', () => {
+      client?.setView(Number(b.dataset.view)).catch(() => {});
+    }));
+    $('btnKitten').addEventListener('click', () => { currentSpecies = 0; client?.setPet(0, true); });
+    $('btnPuppy').addEventListener('click', () => { currentSpecies = 1; client?.setPet(1, true); });
+    $('btnBoop').addEventListener('click', () => client?.setPet(currentSpecies, true));
+    $('btnBanner').addEventListener('click', () => client?.displayMessage($('bannerInput').value));
+    $('btnLedRainbow').addEventListener('click', () => client?.setLed(false, 0, 0, 0));
+    $('btnLedCyan').addEventListener('click', () => client?.setLed(true, 0, 200, 255));
+    $('btnLedPurple').addEventListener('click', () => client?.setLed(true, 180, 60, 255));
+    $('btnScanWifi').addEventListener('click', async () => {
+      if (!client) return;
+      $('chSummary').textContent = 'Scanning 2.4 GHz Wi-Fi...';
+      try {
+        const aps = await client.scanWifi();
+        const rep = await client.getChannelReport();
+        drawChannelReport(rep);
+        $('sigTable').innerHTML = aps.slice(0, 12).map((a) =>
+          `<tr><td>${a.ssid || '(hidden)'}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td></tr>`
+        ).join('');
+      } catch (e) { $('chSummary').textContent = `Scan failed: ${e.message}`; }
+    });
+    $('btnScanBle').addEventListener('click', async () => {
+      if (!client) return;
+      $('sigTable').innerHTML = '<tr><td colspan="3">Scanning passive BLE 5...</td></tr>';
+      try {
+        const devs = await client.scanBle();
+        $('sigTable').innerHTML = devs.slice(0, 12).map((d) =>
+          `<tr><td>${d.name || d.vendor || d.addr}</td><td class="mono">BLE</td><td class="mono">${d.rssi} dBm</td></tr>`
+        ).join('');
+      } catch (e) { $('sigTable').innerHTML = `<tr><td colspan="3">BLE scan failed: ${e.message}</td></tr>`; }
+    });
+    $('btnEnterSdr').addEventListener('click', async () => {
+      if (!client) return;
+      $('rfNotice').textContent = 'Flashing /SD:/apps/sdr.bin to MCUboot slot1...';
+      try {
+        const r = await client.enterSdrMode();
+        if (r.ok) {
+          await client.disconnect();
+          setUiDisconnected('Swapping to SDR Mode (~20s) — click Connect when reboot finishes');
+        } else {
+          $('rfNotice').textContent = r.message || 'Swap failed (is /SD:/apps/sdr.bin staged?)';
+        }
+      } catch (e) { $('rfNotice').textContent = `Swap failed: ${e.message}`; }
+    });
+  </script>
+</body>
+</html>
