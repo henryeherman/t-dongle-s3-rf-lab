@@ -595,7 +595,10 @@ autostart=1       # boot straight into Hunt Mode!</pre>
               <code>target=CELL-</code>. Each student's T-Dongle S3 automatically locks onto the <strong>strongest nearby cell</strong>,
               flashes <code>HANDOFF!</code> when switching cells, and displays <code>CELLS:3 HO:2</code> live on the LCD!
             </p>
-            <pre style="margin:0;">./app/tools/configure-hunt.py --ble CELL- --env open --autostart</pre>
+            <pre style="margin:0;">./app/tools/configure-hunt.py --ble "iBeacon 5:88" --env open --autostart</pre>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:0.82rem;">
+              Native <strong>Apple iBeacon</strong> decoding is built in (labels beacons as <code>iBeacon Major:Minor</code> and reads their calibrated 1 m TX power — e.g. <code>iBeacon 5:88</code> for Bruce on T-Embed!).
+            </p>
           </div>
         </div>
       </div>

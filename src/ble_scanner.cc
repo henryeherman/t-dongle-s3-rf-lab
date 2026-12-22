@@ -128,6 +128,28 @@ bool ParseAdField(bt_data* data, void* user_data) {
       if (out->company_id == 0 && data->data_len >= 2) {
         out->company_id = sys_get_le16(data->data);
       }
+      // Native Apple iBeacon decoding:
+      // [0..1]=0x004C (LE), [2]=0x02 (iBeacon), [3]=0x15 (21B),
+      // [4..19]=UUID, [20..21]=Major (BE), [22..23]=Minor (BE), [24]=1m RSSI.
+      if (data->data_len >= 25 &&
+          sys_get_le16(data->data) == 0x004C &&
+          data->data[2] == 0x02 &&
+          data->data[3] == 0x15) {
+        const uint16_t major = sys_get_be16(&data->data[20]);
+        const uint16_t minor = sys_get_be16(&data->data[22]);
+        const int8_t rssi_1m = static_cast<int8_t>(data->data[24]);
+        if (out->name[0] == '\0') {
+          std::snprintf(out->name, sizeof(out->name), "iBeacon %u:%u",
+                        unsigned(major), unsigned(minor));
+        }
+        if (!out->has_tx_power && rssi_1m >= -95 && rssi_1m <= -20) {
+          // Convert calibrated 1 m RSSI to 0 m TX power (+41 dB FSPL @ 2.4 GHz)
+          // so DistanceEstimator's (tx_power - 41) recovers exact rssi_1m.
+          out->tx_power =
+              static_cast<int8_t>(std::clamp<int>(int(rssi_1m) + 41, -40, 20));
+          out->has_tx_power = true;
+        }
+      }
       break;
     case BT_DATA_UUID16_SOME:
     case BT_DATA_UUID16_ALL:
