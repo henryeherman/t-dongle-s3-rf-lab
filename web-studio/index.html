@@ -398,10 +398,23 @@
 
             <!-- View 2: Wi-Fi APs Stage -->
             <div id="stage-2" class="view-stage hidden">
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;background:#0a101b;padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
+                <span style="font-size:0.82rem;color:#fb923c;font-weight:700;">📡 Wi-Fi Cell Finder:</span>
+                <span id="wifiSelCount" class="mono" style="font-size:0.82rem;color:var(--muted);">0 selected</span>
+                <select id="wifiCellEnv" style="background:#0f172a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:0.8rem;">
+                  <option value="open" selected>Env: Open Field</option>
+                  <option value="indoor">Env: Indoor</option>
+                  <option value="dense">Env: Dense Walls</option>
+                </select>
+                <label style="font-size:0.8rem;color:var(--muted);"><input id="wifiCellAuto" type="checkbox" checked /> Auto-start</label>
+                <button id="btnSaveWifiCell" class="ui-btn green" style="font-size:0.8rem;">💾 Save to SD (track_wifi.txt)</button>
+                <button id="btnDlWifiCell" class="ui-btn" style="font-size:0.8rem;">⬇️ Download</button>
+                <button id="btnClearWifiCell" class="ui-btn" style="font-size:0.8rem;">🗑 Clear SD</button>
+              </div>
               <div style="max-height:270px;overflow-y:auto;">
                 <table>
-                  <thead><tr><th>SSID</th><th>BSSID</th><th>Ch</th><th>RSSI</th><th>Security</th><th>Hunt</th></tr></thead>
-                  <tbody id="apTable"><tr><td colspan="6" style="color:var(--muted);">Click "Scan Wi-Fi" to populate visible 2.4 GHz APs</td></tr></tbody>
+                  <thead><tr><th style="width:28px;">☑</th><th>SSID</th><th>BSSID</th><th>Ch</th><th>RSSI</th><th>Security</th><th>Hunt</th></tr></thead>
+                  <tbody id="apTable"><tr><td colspan="7" style="color:var(--muted);">Click "Scan Wi-Fi" to populate visible 2.4 GHz APs</td></tr></tbody>
                 </table>
               </div>
               <div class="tab-doc">
@@ -463,10 +476,23 @@
 
             <!-- View 5: BLE 5 Stage -->
             <div id="stage-5" class="view-stage hidden">
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;background:#0a101b;padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
+                <span style="font-size:0.82rem;color:var(--purple);font-weight:700;">🔵 BLE Cell Finder:</span>
+                <span id="bleSelCount" class="mono" style="font-size:0.82rem;color:var(--muted);">0 selected</span>
+                <select id="bleCellEnv" style="background:#0f172a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:0.8rem;">
+                  <option value="open" selected>Env: Open Field</option>
+                  <option value="indoor">Env: Indoor</option>
+                  <option value="dense">Env: Dense Walls</option>
+                </select>
+                <label style="font-size:0.8rem;color:var(--muted);"><input id="bleCellAuto" type="checkbox" checked /> Auto-start</label>
+                <button id="btnSaveBleCell" class="ui-btn green" style="font-size:0.8rem;">💾 Save to SD (track_ble.txt)</button>
+                <button id="btnDlBleCell" class="ui-btn" style="font-size:0.8rem;">⬇️ Download</button>
+                <button id="btnClearBleCell" class="ui-btn" style="font-size:0.8rem;">🗑 Clear SD</button>
+              </div>
               <div style="max-height:270px;overflow-y:auto;">
                 <table>
-                  <thead><tr><th>Name</th><th>Vendor</th><th>Address</th><th>RSSI</th><th>Pkts</th><th>Hunt</th></tr></thead>
-                  <tbody id="bleTable"><tr><td colspan="6" style="color:var(--muted);">Click "Scan BLE" to discover nearby Bluetooth 5 LE devices</td></tr></tbody>
+                  <thead><tr><th style="width:28px;">☑</th><th>Name</th><th>Vendor</th><th>Address</th><th>RSSI</th><th>Pkts</th><th>Hunt</th></tr></thead>
+                  <tbody id="bleTable"><tr><td colspan="7" style="color:var(--muted);">Click "Scan BLE" to discover nearby Bluetooth 5 LE devices</td></tr></tbody>
                 </table>
               </div>
               <div class="tab-doc">
@@ -1161,6 +1187,81 @@
       } catch (e) { $('lanTable').innerHTML = `<tr><td colspan="4">LAN scan failed: ${escHtml(e.message)}</td></tr>`; }
     });
 
+    const selectedWifi = new Set();
+    const selectedBle = new Set();
+
+    function updateCellSelUi() {
+      $('wifiSelCount').textContent = `${selectedWifi.size} selected`;
+      $('bleSelCount').textContent = `${selectedBle.size} selected`;
+    }
+
+    function buildCellFileText(targets, env, autostart, label) {
+      const lines = [
+        '# T-Dongle S3 permanent Cell Finder / Hunt file (generated by Web Studio)',
+        ...Array.from(targets).map(t => `target=${t}`),
+        `label=${label}`,
+        `env=${env}`,
+      ];
+      if (autostart) lines.push('autostart=1');
+      return lines.join('\n') + '\n';
+    }
+
+    function downloadTextFile(filename, text) {
+      const blob = new Blob([text], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    $('btnSaveWifiCell').addEventListener('click', async () => {
+      if (!client) return;
+      if (selectedWifi.size === 0) { $('rfNotice').textContent = 'Check one or more Wi-Fi APs first!'; return; }
+      const txt = buildCellFileText(selectedWifi, $('wifiCellEnv').value, $('wifiCellAuto').checked, selectedWifi.size > 1 ? 'WiFi Cells' : 'WiFi Hunt');
+      try {
+        const r = await client.sdWriteFile('track_wifi.txt', txt);
+        $('rfNotice').textContent = r.ok
+          ? `Saved /SD:/track_wifi.txt (${selectedWifi.size} target${selectedWifi.size > 1 ? 's' : ''}) — Hunt Wi-Fi unlocked!`
+          : `Save failed: ${r.message}`;
+      } catch (e) { $('rfNotice').textContent = `Save failed: ${e.message}`; }
+    });
+    $('btnDlWifiCell').addEventListener('click', () => {
+      if (selectedWifi.size === 0) { $('rfNotice').textContent = 'Check one or more Wi-Fi APs first!'; return; }
+      const txt = buildCellFileText(selectedWifi, $('wifiCellEnv').value, $('wifiCellAuto').checked, selectedWifi.size > 1 ? 'WiFi Cells' : 'WiFi Hunt');
+      downloadTextFile('track_wifi.txt', txt);
+    });
+    $('btnClearWifiCell').addEventListener('click', async () => {
+      if (!client) return;
+      try {
+        const r = await client.sdDeleteFile('track_wifi.txt');
+        $('rfNotice').textContent = r.message || 'Cleared track_wifi.txt';
+      } catch (e) { $('rfNotice').textContent = `Clear failed: ${e.message}`; }
+    });
+
+    $('btnSaveBleCell').addEventListener('click', async () => {
+      if (!client) return;
+      if (selectedBle.size === 0) { $('rfNotice').textContent = 'Check one or more BLE devices first!'; return; }
+      const txt = buildCellFileText(selectedBle, $('bleCellEnv').value, $('bleCellAuto').checked, selectedBle.size > 1 ? 'BLE Cells' : 'BLE Hunt');
+      try {
+        const r = await client.sdWriteFile('track_ble.txt', txt);
+        $('rfNotice').textContent = r.ok
+          ? `Saved /SD:/track_ble.txt (${selectedBle.size} target${selectedBle.size > 1 ? 's' : ''}) — Hunt BLE unlocked!`
+          : `Save failed: ${r.message}`;
+      } catch (e) { $('rfNotice').textContent = `Save failed: ${e.message}`; }
+    });
+    $('btnDlBleCell').addEventListener('click', () => {
+      if (selectedBle.size === 0) { $('rfNotice').textContent = 'Check one or more BLE devices first!'; return; }
+      const txt = buildCellFileText(selectedBle, $('bleCellEnv').value, $('bleCellAuto').checked, selectedBle.size > 1 ? 'BLE Cells' : 'BLE Hunt');
+      downloadTextFile('track_ble.txt', txt);
+    });
+    $('btnClearBleCell').addEventListener('click', async () => {
+      if (!client) return;
+      try {
+        const r = await client.sdDeleteFile('track_ble.txt');
+        $('rfNotice').textContent = r.message || 'Cleared track_ble.txt';
+      } catch (e) { $('rfNotice').textContent = `Clear failed: ${e.message}`; }
+    });
+
     $('btnScanWifi').addEventListener('click', async () => {
       if (!client) return;
       $('chSummary').textContent = 'Scanning 2.4 GHz Wi-Fi...';
@@ -1173,12 +1274,17 @@
         const tb = $('apTable');
         tb.innerHTML = '';
         if (aps.length === 0) {
-          tb.innerHTML = '<tr><td colspan="6">No APs found</td></tr>';
+          tb.innerHTML = '<tr><td colspan="7">No APs found</td></tr>';
         } else {
           for (const a of aps) {
             const tr = document.createElement('tr');
             const target = a.ssid || a.bssid;
-            tr.innerHTML = `<td>${escHtml(a.ssid || '(hidden)')}</td><td class="mono">${escHtml(a.bssid)}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td><td>${escHtml(a.security)}</td><td><button class="ui-btn track-btn">🎯 Track</button></td>`;
+            const checked = selectedWifi.has(target) ? 'checked' : '';
+            tr.innerHTML = `<td><input type="checkbox" class="wifi-chk" ${checked} /></td><td>${escHtml(a.ssid || '(hidden)')}</td><td class="mono">${escHtml(a.bssid)}</td><td class="mono">Ch ${a.channel}</td><td class="mono">${a.rssi} dBm</td><td>${escHtml(a.security)}</td><td><button class="ui-btn track-btn">🎯 Track</button></td>`;
+            tr.querySelector('.wifi-chk').addEventListener('change', (e) => {
+              if (e.target.checked) selectedWifi.add(target); else selectedWifi.delete(target);
+              updateCellSelUi();
+            });
             tr.querySelector('button').addEventListener('click', () => trackDevice(1, target));
             tb.appendChild(tr);
           }
@@ -1187,24 +1293,29 @@
     });
     $('btnScanBle').addEventListener('click', async () => {
       if (!client) return;
-      $('bleTable').innerHTML = '<tr><td colspan="6">Scanning passive BLE 5...</td></tr>';
+      $('bleTable').innerHTML = '<tr><td colspan="7">Scanning passive BLE 5...</td></tr>';
       try {
         const devs = await client.scanBle();
         lastBle = devs;
         const tb = $('bleTable');
         tb.innerHTML = '';
         if (devs.length === 0) {
-          tb.innerHTML = '<tr><td colspan="6">No BLE devices found</td></tr>';
+          tb.innerHTML = '<tr><td colspan="7">No BLE devices found</td></tr>';
         } else {
           for (const d of devs) {
             const tr = document.createElement('tr');
             const target = d.name || d.addr;
-            tr.innerHTML = `<td>${escHtml(d.name || '(unnamed)')}</td><td>${escHtml(d.vendor || '--')}</td><td class="mono">${escHtml(d.addr)}</td><td class="mono">${d.rssi} dBm</td><td class="mono">${d.packets}</td><td><button class="ui-btn track-btn">🎯 Track</button></td>`;
+            const checked = selectedBle.has(target) ? 'checked' : '';
+            tr.innerHTML = `<td><input type="checkbox" class="ble-chk" ${checked} /></td><td>${escHtml(d.name || '(unnamed)')}</td><td>${escHtml(d.vendor || '--')}</td><td class="mono">${escHtml(d.addr)}</td><td class="mono">${d.rssi} dBm</td><td class="mono">${d.packets}</td><td><button class="ui-btn track-btn">🎯 Track</button></td>`;
+            tr.querySelector('.ble-chk').addEventListener('change', (e) => {
+              if (e.target.checked) selectedBle.add(target); else selectedBle.delete(target);
+              updateCellSelUi();
+            });
             tr.querySelector('button').addEventListener('click', () => trackDevice(2, target));
             tb.appendChild(tr);
           }
         }
-      } catch (e) { $('bleTable').innerHTML = `<tr><td colspan="6">BLE scan failed: ${escHtml(e.message)}</td></tr>`; }
+      } catch (e) { $('bleTable').innerHTML = `<tr><td colspan="7">BLE scan failed: ${escHtml(e.message)}</td></tr>`; }
     });
     $('btnEnterSdr').addEventListener('click', async () => {
       if (!client) return;

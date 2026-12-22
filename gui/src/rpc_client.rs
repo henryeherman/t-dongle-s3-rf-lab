@@ -549,6 +549,52 @@ impl RpcClient {
         )
     }
 
+    pub fn sd_write_file(&mut self, rel_path: &str, data: &[u8]) -> Result<SdActionResponse, String> {
+        const CHUNK: usize = 256;
+        let mut offset: usize = 0;
+        loop {
+            let end = (offset + CHUNK).min(data.len());
+            let slice = &data[offset..end];
+            let last: SdActionResponse = self.unary_call(
+                SVC_STORAGE,
+                methods::STORAGE_WRITE_FILE_CHUNK,
+                &SdWriteChunkRequest {
+                    path: rel_path.to_string(),
+                    offset: offset as u32,
+                    data: slice.to_vec(),
+                },
+                Duration::from_secs(5),
+            )?;
+            if !last.ok || slice.len() < CHUNK {
+                return Ok(last);
+            }
+            offset = end;
+            if offset == data.len() {
+                return self.unary_call(
+                    SVC_STORAGE,
+                    methods::STORAGE_WRITE_FILE_CHUNK,
+                    &SdWriteChunkRequest {
+                        path: rel_path.to_string(),
+                        offset: offset as u32,
+                        data: Vec::new(),
+                    },
+                    Duration::from_secs(5),
+                );
+            }
+        }
+    }
+
+    pub fn sd_delete_file(&mut self, rel_path: &str) -> Result<SdActionResponse, String> {
+        self.unary_call(
+            SVC_STORAGE,
+            methods::STORAGE_DELETE_FILE,
+            &SdPathRequest {
+                path: rel_path.to_string(),
+            },
+            Duration::from_secs(3),
+        )
+    }
+
     pub fn enter_usb_drive_mode(&mut self) -> Result<SdActionResponse, String> {
         self.unary_call(
             SVC_STORAGE,

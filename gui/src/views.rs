@@ -21,6 +21,10 @@ pub struct ViewUiState {
     pub dist_env: DistanceEnv,
     pub dist_target: String,
     pub dist_tx_p1m: i32,
+    pub selected_wifi_cells: std::collections::BTreeSet<String>,
+    pub selected_ble_cells: std::collections::BTreeSet<String>,
+    pub cell_env: DistanceEnv,
+    pub cell_autostart: bool,
     pub wf_texture: Option<TextureHandle>,
     pub wf_last_len: usize,
     pub wf_last_top: [u32; 13],
@@ -41,6 +45,10 @@ impl Default for ViewUiState {
             dist_env: DistanceEnv::Indoor,
             dist_target: String::new(),
             dist_tx_p1m: 0,
+            selected_wifi_cells: std::collections::BTreeSet::new(),
+            selected_ble_cells: std::collections::BTreeSet::new(),
+            cell_env: DistanceEnv::Open,
+            cell_autostart: true,
             wf_texture: None,
             wf_last_len: 0,
             wf_last_top: [0; 13],
@@ -1326,6 +1334,68 @@ fn draw_hd_aps(
 
     let filter_lc = ui_state.ap_filter.to_lowercase();
 
+    // Permanent multi-target Wi-Fi Cell Finder bar (writes /SD:/track_wifi.txt)
+    card_frame().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("📡 Wi-Fi Cell Finder:")
+                    .strong()
+                    .color(Color32::from_rgb(251, 146, 60)),
+            );
+            ui.label(
+                RichText::new(format!("{} selected", ui_state.selected_wifi_cells.len()))
+                    .monospace()
+                    .small(),
+            );
+            ui.separator();
+            ui.selectable_value(&mut ui_state.cell_env, DistanceEnv::Open, "Open");
+            ui.selectable_value(&mut ui_state.cell_env, DistanceEnv::Indoor, "Indoor");
+            ui.selectable_value(&mut ui_state.cell_env, DistanceEnv::Dense, "Dense");
+            ui.checkbox(&mut ui_state.cell_autostart, "Auto-start");
+            let can_save = !ui_state.selected_wifi_cells.is_empty();
+            if ui
+                .add_enabled(
+                    can_save,
+                    egui::Button::new(
+                        RichText::new("💾 Save to SD (track_wifi.txt)")
+                            .color(Color32::from_rgb(74, 222, 128)),
+                    ),
+                )
+                .clicked()
+            {
+                let env_str = match ui_state.cell_env {
+                    DistanceEnv::Open => "open",
+                    DistanceEnv::Dense => "dense",
+                    DistanceEnv::Indoor => "indoor",
+                };
+                let label = if ui_state.selected_wifi_cells.len() > 1 {
+                    "WiFi Cells"
+                } else {
+                    "WiFi Hunt"
+                };
+                let mut content = String::from("# T-Dongle S3 Cell Finder (Studio)\n");
+                for t in &ui_state.selected_wifi_cells {
+                    content.push_str(&format!("target={t}\n"));
+                }
+                content.push_str(&format!("label={label}\nenv={env_str}\n"));
+                if ui_state.cell_autostart {
+                    content.push_str("autostart=1\n");
+                }
+                worker.send(UiCommand::SdWriteFile {
+                    path: "track_wifi.txt".to_string(),
+                    content,
+                });
+            }
+            if ui.small_button("Clear SD").clicked() {
+                worker.send(UiCommand::SdDeleteFile("track_wifi.txt".to_string()));
+            }
+            if !ui_state.selected_wifi_cells.is_empty() && ui.small_button("Uncheck All").clicked() {
+                ui_state.selected_wifi_cells.clear();
+            }
+        });
+    });
+    ui.add_space(6.0);
+
     if ui_state.group_by_radio {
         egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
             for (g_idx, g) in groups.iter().enumerate() {
@@ -1384,7 +1454,7 @@ fn draw_hd_aps(
 
                     ui.add_space(4.0);
                     egui::Grid::new(format!("radio_grp_{g_idx}"))
-                        .num_columns(7)
+                        .num_columns(8)
                         .striped(true)
                         .spacing([12.0, 5.0])
                         .show(ui, |ui| {
@@ -1394,6 +1464,19 @@ fn draw_hd_aps(
                                 } else {
                                     ap.ssid.as_str()
                                 };
+                                let cell_key = if !ap.hidden && !ap.ssid.is_empty() {
+                                    ap.ssid.clone()
+                                } else {
+                                    ap.bssid.clone()
+                                };
+                                let mut sel = ui_state.selected_wifi_cells.contains(&cell_key);
+                                if ui.checkbox(&mut sel, "").changed() {
+                                    if sel {
+                                        ui_state.selected_wifi_cells.insert(cell_key);
+                                    } else {
+                                        ui_state.selected_wifi_cells.remove(&cell_key);
+                                    }
+                                }
                                 let is_connected_ap = connected_ssid
                                     .map(|s| !ap.hidden && s == ap.ssid)
                                     .unwrap_or(false);
@@ -1463,12 +1546,13 @@ fn draw_hd_aps(
         card_frame().show(ui, |ui| {
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 egui::Grid::new("aps_table")
-                    .num_columns(8)
+                    .num_columns(9)
                     .striped(true)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
                         for h in [
-                            "SSID", "Ch", "Signal", "RSSI", "BSSID", "Security", "Wi-Fi", "Radar",
+                            "Cell", "SSID", "Ch", "Signal", "RSSI", "BSSID", "Security", "Wi-Fi",
+                            "Radar",
                         ] {
                             ui.strong(h);
                         }
@@ -1485,6 +1569,19 @@ fn draw_hd_aps(
                                 && !ap.bssid.to_lowercase().contains(&filter_lc)
                             {
                                 continue;
+                            }
+                            let cell_key = if !ap.hidden && !ap.ssid.is_empty() {
+                                ap.ssid.clone()
+                            } else {
+                                ap.bssid.clone()
+                            };
+                            let mut sel = ui_state.selected_wifi_cells.contains(&cell_key);
+                            if ui.checkbox(&mut sel, "").changed() {
+                                if sel {
+                                    ui_state.selected_wifi_cells.insert(cell_key);
+                                } else {
+                                    ui_state.selected_wifi_cells.remove(&cell_key);
+                                }
                             }
                             let is_connected_ap = connected_ssid
                                 .map(|s| !ap.hidden && s == ap.ssid)
@@ -2404,14 +2501,86 @@ fn draw_hd_ble(
     }
 
     let filter_lc = ui_state.ble_filter.to_lowercase();
+
+    // Permanent multi-target BLE Cell Finder bar (writes /SD:/track_ble.txt)
+    card_frame().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("🔵 BLE Cell Finder:")
+                    .strong()
+                    .color(Color32::from_rgb(192, 132, 252)),
+            );
+            ui.label(
+                RichText::new(format!("{} selected", ui_state.selected_ble_cells.len()))
+                    .monospace()
+                    .small(),
+            );
+            ui.separator();
+            ui.selectable_value(&mut ui_state.cell_env, DistanceEnv::Open, "Open");
+            ui.selectable_value(&mut ui_state.cell_env, DistanceEnv::Indoor, "Indoor");
+            ui.selectable_value(&mut ui_state.cell_env, DistanceEnv::Dense, "Dense");
+            ui.checkbox(&mut ui_state.cell_autostart, "Auto-start");
+            let can_save = !ui_state.selected_ble_cells.is_empty();
+            if ui
+                .add_enabled(
+                    can_save,
+                    egui::Button::new(
+                        RichText::new("💾 Save to SD (track_ble.txt)")
+                            .color(Color32::from_rgb(74, 222, 128)),
+                    ),
+                )
+                .clicked()
+            {
+                let env_str = match ui_state.cell_env {
+                    DistanceEnv::Open => "open",
+                    DistanceEnv::Dense => "dense",
+                    DistanceEnv::Indoor => "indoor",
+                };
+                let label = if ui_state.selected_ble_cells.len() > 1 {
+                    "BLE Cells"
+                } else {
+                    "BLE Hunt"
+                };
+                let mut content = String::from("# T-Dongle S3 Cell Finder (Studio)\n");
+                for t in &ui_state.selected_ble_cells {
+                    content.push_str(&format!("target={t}\n"));
+                }
+                content.push_str(&format!("label={label}\nenv={env_str}\n"));
+                if ui_state.cell_autostart {
+                    content.push_str("autostart=1\n");
+                }
+                worker.send(UiCommand::SdWriteFile {
+                    path: "track_ble.txt".to_string(),
+                    content,
+                });
+            }
+            if ui.small_button("Clear SD").clicked() {
+                worker.send(UiCommand::SdDeleteFile("track_ble.txt".to_string()));
+            }
+            if !ui_state.selected_ble_cells.is_empty() && ui.small_button("Uncheck All").clicked() {
+                ui_state.selected_ble_cells.clear();
+            }
+        });
+    });
+    ui.add_space(6.0);
+
     card_frame().show(ui, |ui| {
         egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
             egui::Grid::new("ble_table")
-                .num_columns(7)
+                .num_columns(8)
                 .striped(true)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    for h in ["Name / Vendor", "MAC", "Type", "Signal", "RSSI", "Pkts", "Radar"] {
+                    for h in [
+                        "Cell",
+                        "Name / Vendor",
+                        "MAC",
+                        "Type",
+                        "Signal",
+                        "RSSI",
+                        "Pkts",
+                        "Radar",
+                    ] {
                         ui.strong(h);
                     }
                     ui.end_row();
@@ -2430,6 +2599,19 @@ fn draw_hd_ble(
                             && !d.addr.to_lowercase().contains(&filter_lc)
                         {
                             continue;
+                        }
+                        let cell_key = if !d.name.is_empty() {
+                            d.name.clone()
+                        } else {
+                            d.addr.clone()
+                        };
+                        let mut sel = ui_state.selected_ble_cells.contains(&cell_key);
+                        if ui.checkbox(&mut sel, "").changed() {
+                            if sel {
+                                ui_state.selected_ble_cells.insert(cell_key);
+                            } else {
+                                ui_state.selected_ble_cells.remove(&cell_key);
+                            }
                         }
                         let is_locked = ui_state.dist_kind == DistanceTargetKind::Ble
                             && ui_state.dist_target.eq_ignore_ascii_case(&d.addr);

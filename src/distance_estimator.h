@@ -41,7 +41,8 @@ struct DistanceConfig {
   DistanceEnv env = DistanceEnv::kIndoor;
   // Optional 1 m reference power in dBm; 0 uses default (-40 Wi-Fi, -59 BLE).
   int8_t tx_power_1m_dbm = 0;
-  char target[33] = {};
+  // Single target or comma-separated multi-target list (e.g. "iBeacon 5:88,CELL-").
+  char target[128] = {};
 };
 
 struct DistanceSnapshot {

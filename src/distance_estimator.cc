@@ -59,6 +59,40 @@ bool ContainsCaseInsensitive(std::string_view haystack,
   return false;
 }
 
+// Supports either a single filter or a comma-separated list of targets
+// (e.g. "iBeacon 5:88,Room102,AA:BB:CC:DD:EE:FF") for multi-node Cell Finder.
+bool MatchesAnyFilter(std::string_view haystack, std::string_view filter_list) {
+  if (filter_list.empty()) {
+    return true;
+  }
+  size_t pos = 0;
+  bool any_token = false;
+  while (pos <= filter_list.size()) {
+    const size_t comma = filter_list.find(',', pos);
+    std::string_view tok =
+        (comma == std::string_view::npos)
+            ? filter_list.substr(pos)
+            : filter_list.substr(pos, comma - pos);
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
+      tok.remove_prefix(1);
+    }
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
+      tok.remove_suffix(1);
+    }
+    if (!tok.empty()) {
+      any_token = true;
+      if (ContainsCaseInsensitive(haystack, tok)) {
+        return true;
+      }
+    }
+    if (comma == std::string_view::npos) {
+      break;
+    }
+    pos = comma + 1;
+  }
+  return !any_token;
+}
+
 void CopyStr(char* dst, size_t dst_size, std::string_view src) {
   if (dst_size == 0) {
     return;
@@ -248,9 +282,9 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
     const size_t n = GetCachedBleDevices(devs, kMaxBleDevices);
     for (size_t i = 0; i < n; ++i) {
       const auto& d = devs[i];
-      if (ContainsCaseInsensitive(d.name, filter) ||
-          ContainsCaseInsensitive(d.vendor, filter) ||
-          ContainsCaseInsensitive(d.addr_str, filter)) {
+      if (MatchesAnyFilter(d.name, filter) ||
+          MatchesAnyFilter(d.vendor, filter) ||
+          MatchesAnyFilter(d.addr_str, filter)) {
         if (matched_count < 255) {
           ++matched_count;
         }
@@ -280,8 +314,8 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
       const auto& ap = aps[i];
       char bssid_str[18] = {};
       FormatMac(ap.bssid, bssid_str);
-      if (ContainsCaseInsensitive(ap.ssid, filter) ||
-          ContainsCaseInsensitive(bssid_str, filter)) {
+      if (MatchesAnyFilter(ap.ssid, filter) ||
+          MatchesAnyFilter(bssid_str, filter)) {
         if (matched_count < 255) {
           ++matched_count;
         }
@@ -300,8 +334,8 @@ void UpdateDistanceEstimator(const LinkQualityData& link) {
     const bool conn_matches =
         link.connected &&
         (cfg.kind == DistanceTargetKind::kAuto ||
-         (!found && (ContainsCaseInsensitive(link.ssid, filter) ||
-                     ContainsCaseInsensitive(link.bssid, filter))));
+         (!found && (MatchesAnyFilter(link.ssid, filter) ||
+                     MatchesAnyFilter(link.bssid, filter))));
     if (conn_matches) {
       found = true;
       is_ble = false;

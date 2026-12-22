@@ -472,6 +472,27 @@ bool ParseHuntFileLocked(const char* full_path,
   buf[n] = '\0';
 
   bool has_target = false;
+  auto append_target = [&](std::string_view tok) {
+    if (tok.empty()) {
+      return;
+    }
+    const size_t cur_len = std::strlen(out->dist.target);
+    const size_t cap = sizeof(out->dist.target) - 1;
+    if (cur_len >= cap) {
+      return;
+    }
+    size_t pos = cur_len;
+    if (pos > 0 && pos + 1 < cap) {
+      out->dist.target[pos++] = ',';
+    }
+    const size_t cp = std::min(tok.size(), cap - pos);
+    if (cp > 0) {
+      std::memcpy(out->dist.target + pos, tok.data(), cp);
+      out->dist.target[pos + cp] = '\0';
+      has_target = true;
+    }
+  };
+
   char* cursor = buf;
   while (*cursor != '\0') {
     char* nl = std::strchr(cursor, '\n');
@@ -481,20 +502,12 @@ bool ParseHuntFileLocked(const char* full_path,
     if (!line.empty() && line[0] != '#' && line[0] != ';') {
       const size_t eq = line.find('=');
       if (eq == std::string_view::npos) {
-        if (!has_target) {
-          const size_t cp = std::min(line.size(), sizeof(out->dist.target) - 1);
-          std::memcpy(out->dist.target, line.data(), cp);
-          out->dist.target[cp] = '\0';
-          has_target = (cp > 0);
-        }
+        append_target(line);
       } else {
         const std::string_view key = Trim(line.substr(0, eq));
         const std::string_view val = Trim(line.substr(eq + 1));
         if (key == "target" || key == "ssid" || key == "mac" || key == "name") {
-          const size_t cp = std::min(val.size(), sizeof(out->dist.target) - 1);
-          std::memcpy(out->dist.target, val.data(), cp);
-          out->dist.target[cp] = '\0';
-          has_target = (cp > 0);
+          append_target(val);
         } else if (key == "label") {
           const size_t cp = std::min(val.size(), sizeof(out->label) - 1);
           std::memcpy(out->label, val.data(), cp);

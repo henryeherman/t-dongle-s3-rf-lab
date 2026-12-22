@@ -81,6 +81,8 @@ const METH = {
   STORAGE_SET_LOGGING: hash65599("SetLogging"),
   STORAGE_SAVE_SCREENSHOT: hash65599("SaveScreenshot"),
   STORAGE_SAVE_CONFIG: hash65599("SaveConfig"),
+  STORAGE_WRITE_FILE_CHUNK: hash65599("WriteFileChunk"),
+  STORAGE_DELETE_FILE: hash65599("DeleteFile"),
   STORAGE_ENTER_USB_DRIVE_MODE: hash65599("EnterUsbDriveMode"),
   STORAGE_EXIT_USB_DRIVE_MODE: hash65599("ExitUsbDriveMode"),
   APPLY_SD_UPDATE: hash65599("ApplySdUpdate"),
@@ -824,6 +826,40 @@ export class TDongleWebSerial {
   }
   async sdSaveConfig() {
     const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_SAVE_CONFIG);
+    return decodeSdAction(raw);
+  }
+  async sdWriteFile(path, text) {
+    const data = textEnc.encode(text);
+    const chunkSize = 256;
+    let offset = 0;
+    let lastRes = { ok: true, message: "OK" };
+    while (offset < data.length || offset === 0) {
+      const slice = data.subarray(offset, offset + chunkSize);
+      const w = new PbWriter();
+      w.string(1, path);
+      w.uint32(2, offset);
+      w.bytes(3, slice);
+      const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_WRITE_FILE_CHUNK, w.finish(), { timeoutMs: 8000 });
+      lastRes = decodeSdAction(raw);
+      if (!lastRes.ok) return lastRes;
+      offset += slice.length;
+      if (slice.length < chunkSize) break;
+      if (offset === data.length) {
+        // Exact multiple of 256: send 0-byte EOF marker so firmware closes & reloads.
+        const wEof = new PbWriter();
+        wEof.string(1, path);
+        wEof.uint32(2, offset);
+        const rawEof = await this._rpcCall(SVC.STORAGE, METH.STORAGE_WRITE_FILE_CHUNK, wEof.finish(), { timeoutMs: 8000 });
+        lastRes = decodeSdAction(rawEof);
+        break;
+      }
+    }
+    return lastRes;
+  }
+  async sdDeleteFile(path) {
+    const w = new PbWriter();
+    w.string(1, path);
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_DELETE_FILE, w.finish(), { timeoutMs: 5000 });
     return decodeSdAction(raw);
   }
   async enterUsbDriveMode() {

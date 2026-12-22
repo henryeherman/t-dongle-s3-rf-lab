@@ -112,6 +112,11 @@ pub enum UiCommand {
     SdLogSnapshotNow,
     SdSaveScreenshot,
     SdSaveConfig,
+    SdWriteFile {
+        path: String,
+        content: String,
+    },
+    SdDeleteFile(String),
     EnterUsbDriveMode,
     ExitUsbDriveMode,
     EnterSdrMode,
@@ -546,6 +551,40 @@ fn worker_loop(
                 UiCommand::SdSaveConfig => {
                     if let Some(c) = client.as_mut() {
                         match c.sd_save_config() {
+                            Ok(resp) => {
+                                if let Ok(mut st) = state.lock() {
+                                    if resp.ok {
+                                        st.sd_notice = Some(resp.message);
+                                        st.last_error = None;
+                                    } else {
+                                        st.last_error = Some(resp.message);
+                                    }
+                                }
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                    }
+                }
+                UiCommand::SdWriteFile { path, content } => {
+                    if let Some(c) = client.as_mut() {
+                        match c.sd_write_file(&path, content.as_bytes()) {
+                            Ok(resp) => {
+                                if let Ok(mut st) = state.lock() {
+                                    if resp.ok {
+                                        st.sd_notice = Some(format!("Saved /SD:/{path} ({})", resp.message));
+                                        st.last_error = None;
+                                    } else {
+                                        st.last_error = Some(resp.message);
+                                    }
+                                }
+                            }
+                            Err(e) => set_error(&state, Some(e)),
+                        }
+                    }
+                }
+                UiCommand::SdDeleteFile(path) => {
+                    if let Some(c) = client.as_mut() {
+                        match c.sd_delete_file(&path) {
                             Ok(resp) => {
                                 if let Ok(mut st) = state.lock() {
                                     if resp.ok {

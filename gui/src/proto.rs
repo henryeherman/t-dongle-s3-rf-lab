@@ -56,6 +56,8 @@ pub mod methods {
     pub const STORAGE_SAVE_SCREENSHOT: u32 = hash_65599("SaveScreenshot");
     pub const STORAGE_SAVE_CONFIG: u32 = hash_65599("SaveConfig");
     pub const STORAGE_LOAD_CONFIG: u32 = hash_65599("LoadConfig");
+    pub const STORAGE_WRITE_FILE_CHUNK: u32 = hash_65599("WriteFileChunk");
+    pub const STORAGE_DELETE_FILE: u32 = hash_65599("DeleteFile");
     pub const STORAGE_ENTER_USB_DRIVE_MODE: u32 = hash_65599("EnterUsbDriveMode");
     pub const STORAGE_EXIT_USB_DRIVE_MODE: u32 = hash_65599("ExitUsbDriveMode");
     pub const STORAGE_GET_OTA_INFO: u32 = hash_65599("GetOtaInfo");
@@ -549,6 +551,16 @@ pub struct DistanceEstimate {
     pub trend: String,
     #[prost(uint32, tag = "15")]
     pub samples: u32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SdWriteChunkRequest {
+    #[prost(string, tag = "1")]
+    pub path: String,
+    #[prost(uint32, tag = "2")]
+    pub offset: u32,
+    #[prost(bytes = "vec", tag = "3")]
+    pub data: Vec<u8>,
 }
 
 pub fn pw_status_name(code: u32) -> &'static str {
