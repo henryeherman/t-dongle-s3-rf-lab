@@ -122,6 +122,8 @@ fn parse_view_name(name: &str) -> Option<DisplayView> {
         "distance" => Some(DisplayView::Distance),
         "ble" => Some(DisplayView::Ble),
         "overview" => Some(DisplayView::Overview),
+        "hunt_wifi" | "hunt-wifi" => Some(DisplayView::HuntWifi),
+        "hunt_ble" | "hunt-ble" => Some(DisplayView::HuntBle),
         _ => None,
     }
 }
@@ -179,7 +181,7 @@ fn handle_command(
                 worker.send(UiCommand::SetView(v));
                 format!("{{\"ok\":true,\"action\":\"view\",\"view\":{}}}", json_escape(v.label()))
             } else {
-                "{\"ok\":false,\"error\":\"usage: view <pet|channels|waterfall|aps|link|distance|ble|overview>\"}".to_string()
+                "{\"ok\":false,\"error\":\"usage: view <pet|channels|waterfall|aps|link|distance|ble|overview|hunt_wifi|hunt_ble>\"}".to_string()
             }
         }
         "sdr-gain" => match arg {

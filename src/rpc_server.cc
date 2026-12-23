@@ -266,12 +266,26 @@ class DongleService final
     return pw::OkStatus();
   }
 
+  static void SyncHuntOverrideForView(tdongle::DisplayView view) {
+    if (view == tdongle::DisplayView::kHuntWifi) {
+      const auto h = tdongle::GetHuntWifiConfig();
+      tdongle::SetDistanceHuntOverride(h.enabled, h.dist);
+    } else if (view == tdongle::DisplayView::kHuntBle) {
+      const auto h = tdongle::GetHuntBleConfig();
+      tdongle::SetDistanceHuntOverride(h.enabled, h.dist);
+    } else {
+      tdongle::SetDistanceHuntOverride(false, tdongle::DistanceConfig{});
+    }
+  }
+
   pw::Status SetView(const tdongle_SetViewRequest& request, tdongle_Empty&) {
     const uint32_t v = static_cast<uint32_t>(request.view);
     if (v >= static_cast<uint32_t>(tdongle::DisplayView::kCount)) {
       return pw::Status::InvalidArgument();
     }
-    state_.SetView(static_cast<tdongle::DisplayView>(v));
+    const auto view = static_cast<tdongle::DisplayView>(v);
+    state_.SetView(view);
+    SyncHuntOverrideForView(view);
     PW_LOG_INFO("RPC SetView: %u", unsigned(v));
     return pw::OkStatus();
   }
@@ -530,6 +544,11 @@ class RadioService final
             ? 0
             : static_cast<int8_t>(std::clamp<int32_t>(request.tx_power_1m_dbm, -90, -10));
     tdongle::SetDistanceConfig(kind, env, p1m, request.target);
+    const auto view = state_.ActiveView();
+    if (view != tdongle::DisplayView::kHuntWifi &&
+        view != tdongle::DisplayView::kHuntBle) {
+      tdongle::SetDistanceHuntOverride(false, tdongle::DistanceConfig{});
+    }
     const auto link = tdongle::QueryLinkQuality(/*measure_gateway_rtt=*/false);
     tdongle::UpdateDistanceEstimator(link);
     state_.NotifyUpdated();

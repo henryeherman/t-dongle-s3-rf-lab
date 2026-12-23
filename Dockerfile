@@ -63,6 +63,7 @@ RUN set -eux; \
 # Create Python virtualenv with all Zephyr + Pigweed + host-tool packages and
 # a protoc shim backed by grpc_tools.protoc (supports --experimental_editions).
 ENV VIRTUAL_ENV=/opt/venv
+ENV PW_PIGWEED_CIPD_INSTALL_DIR=/opt/venv
 ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
 COPY tools/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv "${VIRTUAL_ENV}" \

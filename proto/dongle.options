@@ -29,7 +29,7 @@ tdongle.BleDevice.addr_type max_size:8
 tdongle.BleDevice.name max_size:32
 tdongle.BleDevice.vendor max_size:20
 
-tdongle.DistanceConfigRequest.target max_size:33
+tdongle.DistanceConfigRequest.target max_size:128
 tdongle.DistanceEstimate.target_label max_size:33
 tdongle.DistanceEstimate.target_addr max_size:18
 tdongle.DistanceEstimate.env max_size:12

@@ -289,6 +289,111 @@ def test_storage_sd_end_to_end(dongle: DongleClient) -> None:
     assert del_res.ok, del_res.message
 
 
+def test_multi_target_cell_finder_and_hunt_mode(dongle: DongleClient) -> None:
+    """Verifies multi-select Cell Finder SD files, Hunt views, and >32B RPC targets."""
+    info = dongle.sd_info()
+    if not info.mounted:
+        pytest.skip("microSD card not mounted; skipping Hunt / Cell Finder test")
+
+    aps = dongle.scan_wifi()
+    ble = dongle.scan_ble()
+    if len(aps) < 2:
+        pytest.skip("Need at least 2 visible Wi-Fi APs to test multi-target Cell Finder")
+
+    # Preserve any user-configured track_wifi.txt / track_ble.txt on the SD card.
+    saved: dict[str, bytes | None] = {}
+    for fname in ("track_wifi.txt", "track_ble.txt"):
+        st, raw = dongle.sd_read(fname)
+        saved[fname] = raw if st is Status.OK else None
+
+    try:
+        t1, t2 = aps[0].bssid, aps[1].bssid
+
+        # 1. Multi-line target= file (exact Rust Studio & Web Studio Cell Finder format)
+        wifi_txt = (
+            "# Cell Finder live test\n"
+            "target=NONEXISTENT_CELL_99\n"
+            f"target={t2}\n"
+            f"target={t1}\n"
+            "label=WiFi Cells\n"
+            "env=open\n"
+        ).encode()
+        res = dongle.storage.WriteFileChunk(path="track_wifi.txt", offset=0, data=wifi_txt)
+        assert res.status is Status.OK and res.response.ok
+        assert dongle.set_view("hunt_wifi") is Status.OK
+        assert dongle.status().active_view == dongle_pb2.VIEW_HUNT_WIFI
+        time.sleep(0.3)
+        dongle.scan_wifi()
+        time.sleep(0.3)
+        est = dongle.distance_estimate()
+        assert est.valid and not est.is_ble
+        assert est.target_addr.upper() in (t1.upper(), t2.upper())
+
+        # 2. Exact-256-byte WriteFileChunk + 0-byte EOF marker
+        exact_256 = f"# {'X' * 190}\ntarget={t2}\nenv=indoor\n"
+        exact_256 = exact_256 + " " * (256 - len(exact_256) - 1) + "\n"
+        assert len(exact_256.encode()) == 256
+        r1 = dongle.storage.WriteFileChunk(path="track_wifi.txt", offset=0, data=exact_256.encode())
+        r2 = dongle.storage.WriteFileChunk(path="track_wifi.txt", offset=256, data=b"")
+        assert r1.status is Status.OK and r1.response.ok
+        assert r2.status is Status.OK and r2.response.ok
+        time.sleep(1.1)
+        dongle.scan_wifi()
+        time.sleep(0.3)
+        est2 = dongle.distance_estimate()
+        assert est2.valid and est2.target_addr.upper() == t2.upper()
+        assert est2.env == "indoor"
+
+        # 3. Comma-separated + multi-line BLE Hunt file (if >=2 BLE devices visible)
+        if len(ble) >= 2:
+            b1, b2 = ble[0].addr, ble[1].addr
+            ble_txt = (
+                "# BLE Cell Finder live test\n"
+                f"target=NO_SUCH_BEACON, {b2}\n"
+                f"target={b1}\n"
+                "label=BLE Cells\n"
+                "env=open\n"
+            ).encode()
+            rb = dongle.storage.WriteFileChunk(path="track_ble.txt", offset=0, data=ble_txt)
+            assert rb.status is Status.OK and rb.response.ok
+            assert dongle.set_view("hunt_ble") is Status.OK
+            assert dongle.status().active_view == dongle_pb2.VIEW_HUNT_BLE
+            time.sleep(0.3)
+            dongle.scan_ble()
+            time.sleep(0.3)
+            est_b = dongle.distance_estimate()
+            assert est_b.valid and est_b.is_ble
+            assert est_b.target_addr.upper() in (b1.upper(), b2.upper())
+
+        # 4. >32-byte comma-separated multi-target string via SetDistanceConfig RPC
+        long_target = f"{t1},{t2}"
+        assert len(long_target) > 32
+        assert dongle.set_view("distance") is Status.OK
+        assert (
+            dongle.set_distance_config(target_kind="wifi", target=long_target, env="open")
+            is Status.OK
+        )
+        est_rpc = dongle.distance_estimate()
+        assert est_rpc.valid and est_rpc.target_addr.upper() in (t1.upper(), t2.upper())
+    finally:
+        for fname, orig in saved.items():
+            if orig is None:
+                dongle.sd_delete(fname)
+            else:
+                off = 0
+                while off < len(orig) or off == 0:
+                    chunk = orig[off : off + 256]
+                    dongle.storage.WriteFileChunk(path=fname, offset=off, data=chunk)
+                    off += len(chunk)
+                    if len(chunk) < 256:
+                        break
+                    if off == len(orig):
+                        dongle.storage.WriteFileChunk(path=fname, offset=off, data=b"")
+                        break
+        dongle.set_distance_config(target_kind="auto", target="", env="indoor")
+        dongle.set_view("pet")
+
+
 def test_switch_to_zephyr_shell_via_rpc_and_back_via_command(
     request: pytest.FixtureRequest, dongle: DongleClient
 ) -> None:
@@ -300,48 +405,57 @@ def test_switch_to_zephyr_shell_via_rpc_and_back_via_command(
     dongle.close()
     time.sleep(0.15)
 
-    # 2. Interact directly with the native Zephyr shell over raw serial,
-    #    then type `rpc` to switch back to Pigweed HDLC RPC mode.
-    with serial.Serial(port, baudrate=baud, timeout=0.1, dsrdtr=False, rtscts=False) as ser:
-        ser.reset_input_buffer()
-        ser.write(b"wifi status\r\n")
-        out = _read_until(ser, b"uart:~$")
-        assert b"Status:" in out, f"Unexpected shell output: {out!r}"
+    try:
+        # 2. Interact directly with the native Zephyr shell over raw serial,
+        #    then type `rpc` to switch back to Pigweed HDLC RPC mode.
+        with serial.Serial(port, baudrate=baud, timeout=0.1, dsrdtr=False, rtscts=False) as ser:
+            ser.reset_input_buffer()
+            ser.write(b"wifi status\r\n")
+            out = _read_until(ser, b"uart:~$")
+            assert b"Status:" in out, f"Unexpected shell output: {out!r}"
 
-        ser.write(b"rpc\r\n")
-        back = _read_until(ser, b"Pigweed HDLC RPC")
-        assert b"Pigweed HDLC RPC" in back, f"Missing RPC switch banner: {back!r}"
+            ser.write(b"rpc\r\n")
+            back = _read_until(ser, b"Pigweed HDLC RPC")
+            assert b"Pigweed HDLC RPC" in back, f"Missing RPC switch banner: {back!r}"
+    finally:
+        # 3. Reopen the module-scoped fixture so subsequent tests keep working.
+        time.sleep(0.1)
+        dongle.reopen()
 
-    # 3. Verify Pigweed RPC is active again.
-    time.sleep(0.1)
-    with DongleClient(port=port, baudrate=baud) as client:
-        assert client.status().uptime_ms > 0
+    assert dongle.status().uptime_ms > 0
 
 
-def test_switch_via_escape_sequences(request: pytest.FixtureRequest) -> None:
-    port = detect_port(request.config.getoption("--port"))
+def test_switch_via_escape_sequences(
+    request: pytest.FixtureRequest, dongle: DongleClient
+) -> None:
+    port = dongle.port
     baud = request.config.getoption("--baud")
 
-    # 1. From Pigweed RPC mode, send Ctrl+] x3 (\x1d\x1d\x1d) to enter Zephyr shell.
-    with serial.Serial(port, baudrate=baud, timeout=0.1, dsrdtr=False, rtscts=False) as ser:
-        ser.reset_input_buffer()
-        ser.write(b"\x1d\x1d\x1d")
-        banner = _read_until(ser, b"uart:~$")
-        assert b"Zephyr shell" in banner, f"Missing shell banner: {banner!r}"
-
-        ser.write(b"net iface\r\n")
-        out = _read_until(ser, b"wlan0")
-        assert b"wlan0" in out, f"Expected wlan0 from native shell: {out!r}"
-
-        # 2. Send a single Ctrl+] (\x1d) to escape back to Pigweed HDLC RPC mode.
-        ser.write(b"\x1d")
-        back = _read_until(ser, b"Pigweed HDLC RPC")
-        assert b"Pigweed HDLC RPC" in back, f"Missing RPC return banner: {back!r}"
-
-    # 3. Verify Pigweed RPC works immediately after escaping back.
+    dongle.close()
     time.sleep(0.1)
-    with DongleClient(port=port, baudrate=baud) as client:
-        assert client.status().uptime_ms > 0
+
+    try:
+        # 1. From Pigweed RPC mode, send Ctrl+] x3 (\x1d\x1d\x1d) to enter Zephyr shell.
+        with serial.Serial(port, baudrate=baud, timeout=0.1, dsrdtr=False, rtscts=False) as ser:
+            ser.reset_input_buffer()
+            ser.write(b"\x1d\x1d\x1d")
+            banner = _read_until(ser, b"uart:~$")
+            assert b"Zephyr shell" in banner, f"Missing shell banner: {banner!r}"
+
+            ser.write(b"net iface\r\n")
+            out = _read_until(ser, b"wlan0")
+            assert b"wlan0" in out, f"Expected wlan0 from native shell: {out!r}"
+
+            # 2. Send a single Ctrl+] (\x1d) to escape back to Pigweed HDLC RPC mode.
+            ser.write(b"\x1d")
+            back = _read_until(ser, b"Pigweed HDLC RPC")
+            assert b"Pigweed HDLC RPC" in back, f"Missing RPC return banner: {back!r}"
+    finally:
+        # 3. Reopen the module-scoped fixture and verify Pigweed RPC works immediately.
+        time.sleep(0.1)
+        dongle.reopen()
+
+    assert dongle.status().uptime_ms > 0
 
 
 def test_rpc_latency_and_sd_streaming_benchmark(

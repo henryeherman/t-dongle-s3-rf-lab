@@ -81,13 +81,14 @@ if [[ "${APP_NAME}" != "app" && ! -d "${WORKSPACE_DIR}/.west" ]]; then
 fi
 
 if (( INSTALL_APT )); then
-  echo "==> Installing Ubuntu/Debian host build dependencies..."
+  echo "==> Installing Ubuntu/Debian host build dependencies (Zephyr + Rust Studio)..."
   sudo apt-get update
   sudo apt-get install -y --no-install-recommends \
     git cmake ninja-build gperf ccache dfu-util device-tree-compiler \
-    wget curl xz-utils file make gcc g++ \
+    wget curl xz-utils file make gcc g++ pkg-config \
     python3 python3-venv python3-pip python3-tk \
-    libffi-dev libssl-dev ca-certificates
+    libffi-dev libssl-dev ca-certificates \
+    libudev-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev
 fi
 
 # Verify essential host tools are present.
@@ -103,7 +104,7 @@ fi
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "Error: missing required host tools: ${missing[*]}" >&2
   echo "On Ubuntu/Debian, re-run with --install-apt or run:" >&2
-  echo "  sudo apt-get install -y git cmake ninja-build gperf ccache device-tree-compiler curl xz-utils python3 python3-venv python3-pip python3-tk" >&2
+  echo "  sudo apt-get install -y git cmake ninja-build gperf ccache device-tree-compiler pkg-config curl xz-utils python3 python3-venv python3-pip python3-tk libudev-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev" >&2
   exit 1
 fi
 
@@ -203,7 +204,13 @@ cat <<EOF
 
 Next steps:
   Build & flash:  ${APP_DIR}/tools/flash.sh
+  Rust Studio:    ${APP_DIR}/tools/build-gui.sh build
   RPC console:    source ${VENV_DIR}/bin/activate && python ${APP_DIR}/tools/console.py
   Live mirror:    source ${VENV_DIR}/bin/activate && python ${APP_DIR}/tools/mirror.py
-  Hardware tests: source ${VENV_DIR}/bin/activate && pytest -v ${APP_DIR}/tools/test_rpc.py
+  Hardware tests: ${APP_DIR}/tools/run-tests.sh
+
+Linux USB-Serial/JTAG permissions (if /dev/ttyACM* says Permission denied):
+  sudo usermod -aG dialout "\$USER"
+  echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", MODE="0660", GROUP="plugdev", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/99-espressif-usb-jtag.rules >/dev/null
+  sudo udevadm control --reload-rules && sudo udevadm trigger
 EOF

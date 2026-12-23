@@ -125,7 +125,9 @@ pub fn draw_hd_view(
         DisplayView::Waterfall => draw_hd_waterfall(ui, ctx, st, ui_state, worker),
         DisplayView::Aps => jump_to = draw_hd_aps(ui, st, ui_state, worker),
         DisplayView::Link => draw_hd_link(ui, st, ui_state, worker),
-        DisplayView::Distance => draw_hd_distance(ui, st, ui_state, worker, time_s),
+        DisplayView::Distance | DisplayView::HuntWifi | DisplayView::HuntBle => {
+            draw_hd_distance(ui, st, ui_state, worker, time_s)
+        }
         DisplayView::Ble => jump_to = draw_hd_ble(ui, st, ui_state, worker),
     }
     jump_to

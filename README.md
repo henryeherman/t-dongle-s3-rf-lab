@@ -28,8 +28,14 @@ git clone https://github.com/henryeherman/t-dongle-s3-rf-lab.git app
 
 # Installs .venv + protoc shim, runs west init/update + hal_espressif blobs,
 # and installs Zephyr SDK 1.0.0 minimal + xtensa-espressif_esp32s3_zephyr-elf.
-# (Add --install-apt on a fresh Ubuntu/Debian machine to install host tools too.)
+# (Add --install-apt on a fresh Ubuntu/Debian machine to install host tools & Rust Studio libs too.)
 ./app/tools/setup.sh
+
+# On a fresh Linux machine, grant non-root access to Espressif USB-Serial/JTAG:
+sudo usermod -aG dialout "$USER"
+echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", MODE="0660", GROUP="plugdev", TAG+="uaccess"' \
+  | sudo tee /etc/udev/rules.d/99-espressif-usb-jtag.rules >/dev/null
+sudo udevadm control --reload-rules && sudo udevadm trigger
 
 # Build & flash:
 ./app/tools/flash.sh
@@ -71,7 +77,10 @@ Or manually via `west`:
 
 ```bash
 source .venv/bin/activate        # from the workspace root
-ZEPHYR_SDK_INSTALL_DIR=~/zephyr-sdk-1.0.0 PW_ROOT=$PWD/modules/lib/pigweed west build -p auto app
+ZEPHYR_SDK_INSTALL_DIR=~/zephyr-sdk-1.0.0 \
+  PW_ROOT=$PWD/modules/lib/pigweed \
+  PW_PIGWEED_CIPD_INSTALL_DIR=$PWD/.venv \
+  west build --sysbuild -b tdongle_s3/esp32s3/procpu -p auto app
 west flash --esp-device "$(readlink -f /dev/serial/by-id/usb-Espressif_USB_JTAG*)"
 ```
 

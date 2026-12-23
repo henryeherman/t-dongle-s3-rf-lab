@@ -14,8 +14,8 @@ from typing import Callable
 
 import serial
 
-WORKSPACE_ROOT = pathlib.Path(__file__).resolve().parents[2]
-APP_DIR = WORKSPACE_ROOT / "app"
+APP_DIR = pathlib.Path(__file__).resolve().parents[1]
+WORKSPACE_ROOT = APP_DIR.parent
 PIGWEED_DIR = WORKSPACE_ROOT / "modules" / "lib" / "pigweed"
 BUILD_PY_PROTOS = WORKSPACE_ROOT / "build" / "pw_python_protos" / "python"
 PROTO_FILE = APP_DIR / "proto" / "dongle.proto"
@@ -119,10 +119,13 @@ class DongleClient:
         self._log_callback = log_callback
         self._logs_lock = threading.Lock()
         self.recent_logs: list[str] = []
+        self._closed = True
+        self._open_serial()
 
+    def _open_serial(self) -> None:
         self._serial = serial.Serial(
             self.port,
-            baudrate=baudrate,
+            baudrate=self.baudrate,
             timeout=0,
             write_timeout=2.0,
             dsrdtr=False,
@@ -142,6 +145,13 @@ class DongleClient:
             rpc_frames_address=pw_hdlc.rpc.DEFAULT_ADDRESS,
             log_frames_address=pw_hdlc.rpc.STDOUT_ADDRESS,
         )
+        self._closed = False
+
+    def reopen(self) -> None:
+        """Reopens a previously closed client on the same serial port."""
+        if not getattr(self, "_closed", False):
+            self.close()
+        self._open_serial()
 
     def _handle_log(self, data: bytes) -> None:
         text = data.decode("utf-8", errors="replace").rstrip("\r\n")
@@ -223,6 +233,10 @@ class DongleClient:
             "radar": dongle_pb2.VIEW_DISTANCE,
             "pet": dongle_pb2.VIEW_PET,
             "ble": dongle_pb2.VIEW_BLE,
+            "hunt_wifi": dongle_pb2.VIEW_HUNT_WIFI,
+            "hunt-wifi": dongle_pb2.VIEW_HUNT_WIFI,
+            "hunt_ble": dongle_pb2.VIEW_HUNT_BLE,
+            "hunt-ble": dongle_pb2.VIEW_HUNT_BLE,
         }
         enum_val = view_map[view.lower()] if isinstance(view, str) else int(view)
         res = self.dongle.SetView(view=enum_val, pw_rpc_timeout_s=timeout_s)

@@ -115,6 +115,8 @@ pub enum DisplayView {
     Ble = 5,
     Waterfall = 6,
     Distance = 7,
+    HuntWifi = 8,
+    HuntBle = 9,
 }
 
 impl DisplayView {
@@ -139,6 +141,8 @@ impl DisplayView {
             5 => Self::Ble,
             6 => Self::Waterfall,
             7 => Self::Distance,
+            8 => Self::HuntWifi,
+            9 => Self::HuntBle,
             _ => Self::Pet,
         }
     }
@@ -153,6 +157,8 @@ impl DisplayView {
             Self::Link => "Link & LAN",
             Self::Distance => "Distance Radar",
             Self::Ble => "BLE 5",
+            Self::HuntWifi => "Hunt Wi-Fi",
+            Self::HuntBle => "Hunt BLE",
         }
     }
 }

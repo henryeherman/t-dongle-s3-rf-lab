@@ -12,11 +12,11 @@ sys.path.insert(0, str(APP_DIR / "tools"))
 import dongle_client  # noqa: E402
 
 
-def build_hunt_text(target: str, label: str, env: str, tx_1m: int, autostart: bool) -> str:
-    lines = [
-        "# T-Dongle S3 persistent Hunt / Cell Handoff target",
-        f"target={target}",
-    ]
+def build_hunt_text(targets: list[str], label: str, env: str, tx_1m: int, autostart: bool) -> str:
+    lines = ["# T-Dongle S3 persistent Hunt / Cell Handoff target"]
+    for t in targets:
+        if t.strip():
+            lines.append(f"target={t.strip()}")
     if label:
         lines.append(f"label={label}")
     if env:
@@ -33,16 +33,26 @@ def main() -> int:
         description=__doc__,
         epilog=(
             "Examples:\n"
-            "  %(prog)s --ble T-Embed-Beacon --env open --autostart\n"
-            "  %(prog)s --wifi CELL- --label 'Cell Hunt' --env open\n"
+            "  %(prog)s --ble 'iBeacon 5:88' --env open --autostart\n"
+            "  %(prog)s --wifi CELL-A --wifi CELL-B --label 'WiFi Cells' --env open\n"
             "  %(prog)s --clear-ble --clear-wifi\n"
             "  %(prog)s --ble T-Embed-Beacon --out-dir /media/$USER/TDONGLE\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--port", default=None, help="Explicit serial port (auto-detect if omitted)")
-    parser.add_argument("--wifi", default=None, help="Wi-Fi SSID/BSSID or prefix (writes track_wifi.txt)")
-    parser.add_argument("--ble", default=None, help="BLE name/MAC or prefix (writes track_ble.txt)")
+    parser.add_argument(
+        "--wifi",
+        action="append",
+        default=None,
+        help="Wi-Fi SSID/BSSID or prefix (repeatable or comma-separated; writes track_wifi.txt)",
+    )
+    parser.add_argument(
+        "--ble",
+        action="append",
+        default=None,
+        help="BLE name/MAC/iBeacon or prefix (repeatable or comma-separated; writes track_ble.txt)",
+    )
     parser.add_argument("--label", default="", help="Optional short LCD label")
     parser.add_argument("--env", default="open", choices=["open", "indoor", "dense"], help="Path-loss model (default: open)")
     parser.add_argument("--tx-1m", type=int, default=0, help="Optional 1 m reference dBm (e.g. -59 for BLE, -40 for Wi-Fi)")

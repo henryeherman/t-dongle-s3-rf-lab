@@ -529,7 +529,18 @@ def main() -> int:
     parser.add_argument("--status", action="store_true", help="Print GetStatus RPC and exit")
     parser.add_argument(
         "--view",
-        choices=["pet", "overview", "channels", "waterfall", "aps", "link", "distance", "ble"],
+        choices=[
+            "pet",
+            "overview",
+            "channels",
+            "waterfall",
+            "aps",
+            "link",
+            "distance",
+            "ble",
+            "hunt_wifi",
+            "hunt_ble",
+        ],
         help="Switch LCD view and exit",
     )
     parser.add_argument(

@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+APP_NAME="$(basename "${APP_DIR}")"
 WORKSPACE_DIR="$(cd "${APP_DIR}/.." && pwd)"
 
 DO_BUILD=1
@@ -123,12 +124,13 @@ source "${WORKSPACE_DIR}/.venv/bin/activate"
 
 export ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-${HOME}/zephyr-sdk-1.0.0}"
 export PW_ROOT="${PW_ROOT:-${WORKSPACE_DIR}/modules/lib/pigweed}"
+export PW_PIGWEED_CIPD_INSTALL_DIR="${PW_PIGWEED_CIPD_INSTALL_DIR:-${WORKSPACE_DIR}/.venv}"
 
 cd "${WORKSPACE_DIR}"
 
 if (( DO_BUILD )); then
   echo "==> Building firmware with MCUboot sysbuild (${BUILD_DIR}, pristine=${PRISTINE})..."
-  west build --sysbuild -b tdongle_s3/esp32s3/procpu -d "${BUILD_DIR}" -p "${PRISTINE}" app
+  west build --sysbuild -b tdongle_s3/esp32s3/procpu -d "${BUILD_DIR}" -p "${PRISTINE}" "${APP_NAME}"
 fi
 
 if (( DO_FLASH )); then
