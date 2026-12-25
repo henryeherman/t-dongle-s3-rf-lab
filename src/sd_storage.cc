@@ -1379,4 +1379,283 @@ SdActionResult DeleteSdFile(std::string_view rel_path) {
   return res;
 }
 
+namespace {
+
+void PutLe16(uint8_t* p, uint16_t v) {
+  p[0] = static_cast<uint8_t>(v & 0xFFu);
+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+}
+
+void PutLe32(uint8_t* p, uint32_t v) {
+  p[0] = static_cast<uint8_t>(v & 0xFFu);
+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+  p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+}
+
+int ZeroSectorsLocked(uint32_t start_lba, uint32_t count) {
+  std::memset(g_up_buf, 0, sizeof(g_up_buf));
+  uint32_t lba = start_lba;
+  uint32_t rem = count;
+  uint32_t ops = 0;
+  while (rem > 0) {
+    const uint32_t n = (rem >= 2u) ? 2u : 1u;
+    const int rc = disk_access_write(kDiskName, g_up_buf, lba, n);
+    if (rc != 0) {
+      return rc;
+    }
+    lba += n;
+    rem -= n;
+    if ((++ops & 63u) == 0u) {
+      k_yield();
+    }
+  }
+  return 0;
+}
+
+}  // namespace
+
+SdActionResult FormatSdCardFat32(uint32_t max_size_mb) {
+  SdActionResult res{};
+  k_mutex_lock(&g_sd_mutex, K_FOREVER);
+
+  CloseUploadLocked();
+  g_status.logging_enabled = false;
+  g_logging.store(false, std::memory_order_release);
+  g_status.active_log_file[0] = '\0';
+  g_status.log_entries = 0;
+
+  if (g_status.mounted) {
+    (void)fs_unmount(&g_mp);
+    g_status.mounted = false;
+    g_mounted.store(false, std::memory_order_release);
+    g_status.total_mb = 0;
+    g_status.free_mb = 0;
+  }
+
+  int rc = disk_access_ioctl(kDiskName, DISK_IOCTL_CTRL_INIT, nullptr);
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "SD init failed (%d)", rc);
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  uint32_t total_sectors = 0;
+  uint32_t sector_size = 512;
+  rc = disk_access_ioctl(kDiskName, DISK_IOCTL_GET_SECTOR_COUNT, &total_sectors);
+  if (rc != 0 || total_sectors < 133120u) {
+    std::snprintf(res.message, sizeof(res.message),
+                  "SD too small or unreadable (%u sec)", unsigned(total_sectors));
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  (void)disk_access_ioctl(kDiskName, DISK_IOCTL_GET_SECTOR_SIZE, &sector_size);
+  if (sector_size != 512u) {
+    std::snprintf(res.message, sizeof(res.message),
+                  "Unsupported sector size (%u)", unsigned(sector_size));
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  constexpr uint32_t kPartStart = 2048u;  // 1 MiB aligned
+  constexpr uint32_t kRsvdSectors = 32u;
+  constexpr uint32_t kNumFats = 2u;
+
+  const uint32_t cap_mb = (max_size_mb > 0u) ? max_size_mb : 8192u;
+  const uint64_t avail_sectors = static_cast<uint64_t>(total_sectors - kPartStart);
+  const uint64_t cap_sectors = static_cast<uint64_t>(cap_mb) * 2048ULL;
+  const uint32_t part_sectors = static_cast<uint32_t>(
+      std::min<uint64_t>(avail_sectors, std::min<uint64_t>(cap_sectors, 0xFFFFFFFFULL)));
+
+  uint8_t spc = 1u;
+  if (part_sectors >= 16777216u) {
+    spc = 64u;  // 32 KiB clusters (>= 8 GiB -> ~262k clusters, fast FAT write)
+  } else if (part_sectors >= 4194304u) {
+    spc = 16u;  // 8 KiB clusters (2..8 GiB -> 262k..524k clusters)
+  } else if (part_sectors >= 1048576u) {
+    spc = 8u;   // 4 KiB clusters (512 MiB..2 GiB)
+  }
+
+  const uint32_t clusters_est = (part_sectors - kRsvdSectors) / spc;
+  const uint32_t fat_sectors = ((clusters_est + 2u) * 4u + 511u) / 512u;
+  const uint32_t data_sectors =
+      part_sectors - kRsvdSectors - (kNumFats * fat_sectors);
+  const uint32_t total_clusters = data_sectors / spc;
+  if (total_clusters < 65525u) {
+    std::snprintf(res.message, sizeof(res.message),
+                  "Partition too small for FAT32 (%u clus)",
+                  unsigned(total_clusters));
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  PW_LOG_INFO("Formatting SD: disk=%u MB, part=%u MB (LBA %u, %u sec, spc=%u, fat=%u sec)",
+              unsigned(total_sectors / 2048u),
+              unsigned(part_sectors / 2048u),
+              unsigned(kPartStart),
+              unsigned(part_sectors),
+              unsigned(spc),
+              unsigned(fat_sectors));
+
+  // 1. Write MBR at LBA 0 and read back to verify the card actually stores writes.
+  std::memset(g_up_buf, 0, sizeof(g_up_buf));
+  uint8_t* mbr = g_up_buf;
+  uint8_t* pte = mbr + 446;
+  pte[0] = 0x00u;
+  pte[1] = 0xFEu;
+  pte[2] = 0xFFu;
+  pte[3] = 0xFFu;
+  pte[4] = 0x0Cu;  // W95 FAT32 (LBA)
+  pte[5] = 0xFEu;
+  pte[6] = 0xFFu;
+  pte[7] = 0xFFu;
+  PutLe32(pte + 8, kPartStart);
+  PutLe32(pte + 12, part_sectors);
+  mbr[510] = 0x55u;
+  mbr[511] = 0xAAu;
+
+  rc = disk_access_write(kDiskName, mbr, 0, 1);
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "MBR write failed (%d)", rc);
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  (void)disk_access_ioctl(kDiskName, DISK_IOCTL_CTRL_SYNC, nullptr);
+  rc = disk_access_read(kDiskName, g_up_buf + 512, 0, 1);
+  if (rc != 0 || std::memcmp(mbr, g_up_buf + 512, 512) != 0) {
+    std::snprintf(res.message, sizeof(res.message),
+                  "SD verify fail (rc=%d %uMB got=%02x%02x%02x%02x)",
+                  rc, unsigned(total_sectors / 2048u),
+                  unsigned(g_up_buf[512]), unsigned(g_up_buf[513]),
+                  unsigned(g_up_buf[514]), unsigned(g_up_buf[515]));
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  // 2. Write FAT32 Volume Boot Record (VBR) at kPartStart and backup at +6.
+  std::memset(g_up_buf, 0, sizeof(g_up_buf));
+  uint8_t* vbr = g_up_buf;
+  vbr[0] = 0xEBu;
+  vbr[1] = 0x58u;
+  vbr[2] = 0x90u;
+  std::memcpy(vbr + 3, "MSWIN4.1", 8);
+  PutLe16(vbr + 11, 512u);
+  vbr[13] = spc;
+  PutLe16(vbr + 14, static_cast<uint16_t>(kRsvdSectors));
+  vbr[16] = static_cast<uint8_t>(kNumFats);
+  vbr[21] = 0xF8u;
+  PutLe16(vbr + 24, 63u);
+  PutLe16(vbr + 26, 255u);
+  PutLe32(vbr + 28, kPartStart);
+  PutLe32(vbr + 32, part_sectors);
+  PutLe32(vbr + 36, fat_sectors);
+  PutLe32(vbr + 44, 2u);  // RootClus = 2
+  PutLe16(vbr + 48, 1u);  // FSInfo = 1
+  PutLe16(vbr + 50, 6u);  // BkBootSec = 6
+  vbr[64] = 0x80u;
+  vbr[66] = 0x29u;
+  PutLe32(vbr + 67, k_uptime_get_32() ^ 0x54444F4Eu);
+  std::memcpy(vbr + 71, "TDONGLE    ", 11);
+  std::memcpy(vbr + 82, "FAT32   ", 8);
+  vbr[510] = 0x55u;
+  vbr[511] = 0xAAu;
+
+  rc = disk_access_write(kDiskName, vbr, kPartStart, 1);
+  if (rc == 0) {
+    rc = disk_access_write(kDiskName, vbr, kPartStart + 6u, 1);
+  }
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "VBR write failed (%d)", rc);
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  // 3. Write FSInfo at kPartStart + 1 and backup at +7.
+  std::memset(g_up_buf, 0, sizeof(g_up_buf));
+  uint8_t* fsi = g_up_buf;
+  PutLe32(fsi + 0, 0x41615252u);
+  PutLe32(fsi + 484, 0x61417272u);
+  PutLe32(fsi + 488, total_clusters - 1u);
+  PutLe32(fsi + 492, 3u);
+  fsi[510] = 0x55u;
+  fsi[511] = 0xAAu;
+
+  rc = disk_access_write(kDiskName, fsi, kPartStart + 1u, 1);
+  if (rc == 0) {
+    rc = disk_access_write(kDiskName, fsi, kPartStart + 7u, 1);
+  }
+  if (rc == 0) {
+    rc = ZeroSectorsLocked(kPartStart + 2u, 4u);
+  }
+  if (rc == 0) {
+    rc = ZeroSectorsLocked(kPartStart + 8u, kRsvdSectors - 8u);
+  }
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "Reserved write failed (%d)", rc);
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  // 4. Write FAT1 and FAT2 (first sector holds media/EOC/root, rest zeroed).
+  for (uint32_t f = 0; f < kNumFats; ++f) {
+    const uint32_t fat_lba = kPartStart + kRsvdSectors + f * fat_sectors;
+    std::memset(g_up_buf, 0, 512);
+    PutLe32(g_up_buf + 0, 0x0FFFFFF8u);
+    PutLe32(g_up_buf + 4, 0x0FFFFFFFu);
+    PutLe32(g_up_buf + 8, 0x0FFFFFFFu);
+    rc = disk_access_write(kDiskName, g_up_buf, fat_lba, 1);
+    if (rc == 0 && fat_sectors > 1u) {
+      rc = ZeroSectorsLocked(fat_lba + 1u, fat_sectors - 1u);
+    }
+    if (rc != 0) {
+      std::snprintf(res.message, sizeof(res.message), "FAT%u write failed (%d)",
+                    unsigned(f + 1u), rc);
+      SetLastErrorLocked(res.message);
+      k_mutex_unlock(&g_sd_mutex);
+      return res;
+    }
+  }
+
+  // 5. Write Root Directory cluster (volume label entry + zeroed remaining sectors).
+  const uint32_t root_lba = kPartStart + kRsvdSectors + kNumFats * fat_sectors;
+  std::memset(g_up_buf, 0, 512);
+  std::memcpy(g_up_buf, "TDONGLE    ", 11);
+  g_up_buf[11] = 0x08u;  // ATTR_VOLUME_ID
+  rc = disk_access_write(kDiskName, g_up_buf, root_lba, 1);
+  if (rc == 0 && spc > 1u) {
+    rc = ZeroSectorsLocked(root_lba + 1u, spc - 1u);
+  }
+  if (rc != 0) {
+    std::snprintf(res.message, sizeof(res.message), "Root dir write failed (%d)", rc);
+    SetLastErrorLocked(res.message);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+
+  (void)disk_access_ioctl(kDiskName, DISK_IOCTL_CTRL_SYNC, nullptr);
+
+  // 6. Mount the freshly formatted FAT32 filesystem immediately.
+  if (!MountLocked()) {
+    std::snprintf(res.message, sizeof(res.message),
+                  "Formatted, mount failed (%.32s)", g_status.last_error);
+    k_mutex_unlock(&g_sd_mutex);
+    return res;
+  }
+  ReloadHuntFilesLocked(nullptr, /*apply_autostart=*/false);
+  res.ok = true;
+  std::snprintf(res.message, sizeof(res.message),
+                "Formatted %u MB FAT32 (TDONGLE)",
+                unsigned(g_status.total_mb));
+  k_mutex_unlock(&g_sd_mutex);
+  return res;
+}
+
 }  // namespace tdongle

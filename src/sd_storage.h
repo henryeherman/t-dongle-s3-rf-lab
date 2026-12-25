@@ -121,4 +121,9 @@ void AbortSdUpload();
 // Deletes a file under /SD: (refuses empty path or directory traversal).
 SdActionResult DeleteSdFile(std::string_view rel_path);
 
+// Creates a standard MBR + FAT32 partition on the microSD card (capped at
+// max_size_mb MiB, default 8192 MiB = 8 GiB; smaller cards use full capacity),
+// verifies sector writeback, and mounts /SD:.
+SdActionResult FormatSdCardFat32(uint32_t max_size_mb = 8192);
+
 }  // namespace tdongle

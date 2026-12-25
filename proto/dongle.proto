@@ -294,6 +294,14 @@ message SdActionResponse {
   string message = 2;
 }
 
+message SdFormatRequest {
+  // Maximum FAT32 partition size in MiB (0 defaults to 8192 MiB = 8 GiB).
+  // Cards smaller than max_size_mb use their full available capacity.
+  uint32 max_size_mb = 1;
+  // Must be true to confirm erasing and formatting the microSD card.
+  bool confirm = 2;
+}
+
 service Storage {
   rpc GetInfo(Empty) returns (StorageInfo);
   rpc Mount(Empty) returns (StorageInfo);
@@ -308,6 +316,8 @@ service Storage {
   rpc WriteFileChunk(SdWriteChunkRequest) returns (SdActionResponse);
   rpc UploadFile(stream SdUploadChunk) returns (stream SdUploadAck);
   rpc DeleteFile(SdPathRequest) returns (SdActionResponse);
+  // Partitions (MBR) and formats the microSD card as FAT32 (default 8 GiB max).
+  rpc FormatSd(SdFormatRequest) returns (SdActionResponse);
   // Safely unmounts /SD: and reboots into composite USB Mass Storage + CDC-ACM RPC mode.
   rpc EnterUsbDriveMode(Empty) returns (SdActionResponse);
   // From USB Drive Mode, cleanly disconnects USB MSC, syncs SD, and reboots to RF Lab mode.

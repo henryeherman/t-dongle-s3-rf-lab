@@ -879,6 +879,31 @@ class StorageService final
     return pw::OkStatus();
   }
 
+  pw::Status FormatSd(const tdongle_SdFormatRequest& request,
+                      tdongle_SdActionResponse& response) {
+    response = tdongle_SdActionResponse_init_zero;
+    if (tdongle::IsUsbDriveModeActive()) {
+      response.ok = false;
+      std::strncpy(response.message, "In USB Drive Mode; exit first",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
+    if (!request.confirm) {
+      response.ok = false;
+      std::strncpy(response.message, "Refused: confirm=true required",
+                   sizeof(response.message) - 1);
+      return pw::OkStatus();
+    }
+    const uint32_t max_mb =
+        (request.max_size_mb > 0) ? request.max_size_mb : 8192u;
+    PW_LOG_WARN("RPC FormatSd: formatting microSD as FAT32 (max %u MiB)",
+                unsigned(max_mb));
+    const auto r = tdongle::FormatSdCardFat32(max_mb);
+    response.ok = r.ok;
+    std::strncpy(response.message, r.message, sizeof(response.message) - 1);
+    return pw::OkStatus();
+  }
+
   pw::Status EnterUsbDriveMode(const tdongle_Empty&,
                                tdongle_SdActionResponse& response) {
     response = tdongle_SdActionResponse_init_zero;

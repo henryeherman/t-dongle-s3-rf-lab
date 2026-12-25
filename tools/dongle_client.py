@@ -30,10 +30,13 @@ def setup_pigweed_path() -> pathlib.Path:
     packet_pb2 = BUILD_PY_PROTOS / "pw_rpc" / "internal" / "packet_pb2.py"
     dongle_pb2 = BUILD_PY_PROTOS / "tdongle" / "dongle_pb2.py"
 
+    protoc_candidate = pathlib.Path(sys.executable).resolve().parent / "protoc"
+    protoc_bin = str(protoc_candidate) if protoc_candidate.is_file() else "protoc"
+
     if not packet_pb2.exists():
         subprocess.run(
             [
-                "protoc",
+                protoc_bin,
                 f"-I{PIGWEED_DIR}",
                 f"--python_out={BUILD_PY_PROTOS}",
                 str(PIGWEED_DIR / "pw_rpc" / "internal" / "packet.proto"),
@@ -47,7 +50,7 @@ def setup_pigweed_path() -> pathlib.Path:
         (BUILD_PY_PROTOS / "tdongle").mkdir(parents=True, exist_ok=True)
         subprocess.run(
             [
-                "protoc",
+                protoc_bin,
                 f"-I{APP_DIR / 'proto'}",
                 f"--python_out={BUILD_PY_PROTOS / 'tdongle'}",
                 str(PROTO_FILE),
@@ -590,6 +593,16 @@ class DongleClient:
         res = self.storage.DeleteFile(path=path, pw_rpc_timeout_s=timeout_s)
         if res.status is not Status.OK:
             raise RuntimeError(f"Storage.DeleteFile failed: {res.status}")
+        return res.response
+
+    def sd_format(
+        self, max_size_mb: int = 8192, confirm: bool = True, timeout_s: float = 45.0
+    ):
+        res = self.storage.FormatSd(
+            max_size_mb=max_size_mb, confirm=confirm, pw_rpc_timeout_s=timeout_s
+        )
+        if res.status is not Status.OK:
+            raise RuntimeError(f"Storage.FormatSd failed: {res.status}")
         return res.response
 
     def enter_usb_drive_mode(self, timeout_s: float = 5.0):

@@ -477,6 +477,13 @@ def run_cli_oneshot(client: DongleClient, args: argparse.Namespace) -> int:
         res = client.sd_delete(args.sd_rm)
         print(res.message)
         return 0 if res.ok else 1
+    if args.sd_format:
+        print(
+            f"Formatting microSD as FAT32 (max {args.sd_format_mb} MiB, label TDONGLE)..."
+        )
+        res = client.sd_format(max_size_mb=args.sd_format_mb, confirm=True)
+        print(res.message)
+        return 0 if res.ok else 1
     if args.usb_drive:
         res = client.enter_usb_drive_mode()
         print(res.message)
@@ -622,6 +629,17 @@ def main() -> int:
     )
     parser.add_argument("--sd-rm", default=None, help="Delete a file at /SD:/<path>")
     parser.add_argument(
+        "--sd-format",
+        action="store_true",
+        help="Erase and format the inserted microSD card as MBR + FAT32 (default 8 GiB max)",
+    )
+    parser.add_argument(
+        "--sd-format-mb",
+        type=int,
+        default=8192,
+        help="Max FAT32 partition size in MiB for --sd-format (default: 8192 = 8 GiB)",
+    )
+    parser.add_argument(
         "--usb-drive",
         action="store_true",
         help="Unmount /SD: and reboot into Composite USB Flash Drive + CDC-ACM RPC mode",
@@ -675,6 +693,7 @@ def main() -> int:
             args.sd_get is not None,
             args.sd_put is not None,
             args.sd_rm is not None,
+            args.sd_format,
             args.usb_drive,
             args.usb_exit,
             args.ota_info,
@@ -753,6 +772,7 @@ def main() -> int:
             "sd_ls": client.sd_list,
             "sd_read": client.sd_read,
             "sd_save_cfg": client.sd_save_config,
+            "sd_format": client.sd_format,
             "usb_drive": client.enter_usb_drive_mode,
             "usb_exit": client.exit_usb_drive_mode,
             "shell_mode": lambda: client.set_console_mode(zephyr_shell=True),
