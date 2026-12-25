@@ -381,6 +381,7 @@
                 <label><input id="chkPeak" type="checkbox" checked /> Peak</label>
                 <label><input id="chkDecay" type="checkbox" checked /> Decay</label>
                 <label><input id="chkWifiBands" type="checkbox" checked /> Wi-Fi</label>
+                <label><input id="chkAllWifiCh" type="checkbox" checked /> Ch 1-11</label>
                 <label><input id="chkBleMarkers" type="checkbox" checked /> BLE</label>
                 <label><input id="chkZigbeeBands" type="checkbox" /> Zigbee</label>
               </div>
@@ -750,6 +751,7 @@
       showPeak: true,
       peakDecay: true,
       showWifi: true,
+      showAllWifiCh: true,
       showBle: true,
       showZigbee: false,
       minDb: -94,
@@ -1208,6 +1210,33 @@
             }
           }
         });
+      }
+
+      // All Wi-Fi Ch 1..13 center ticks + highlight busiest 20 MHz channel (Ch 1..11)
+      if (sdr.showAllWifiCh) {
+        let hotCh = -1, hotDb = -999;
+        for (let ch = 1; ch <= 11; ch++) {
+          const c = 2412 + (ch - 1) * 5;
+          if (c >= startMhz && c <= endMhz) {
+            const db = rmsBandDbmRange(corrAvg, sdr.startKhz, sdr.stepKhz, c - 10, c + 10);
+            if (db > hotDb) { hotDb = db; hotCh = ch; }
+          }
+        }
+        sc.textAlign = 'center';
+        for (let ch = 1; ch <= 13; ch++) {
+          const c = 2412 + (ch - 1) * 5;
+          if (c >= startMhz && c <= endMhz) {
+            const x = fx(c);
+            const isHot = ch === hotCh;
+            const col = isHot ? '#fb923c' : (ch <= 11 ? 'rgba(148,163,184,0.65)' : 'rgba(100,116,139,0.45)');
+            sc.strokeStyle = col;
+            sc.lineWidth = isHot ? 1.5 : 1;
+            sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + (isHot ? 18 : 8)); sc.stroke();
+            sc.fillStyle = col;
+            sc.font = isHot ? 'bold 10px monospace' : '9px monospace';
+            sc.fillText(isHot ? `C${ch}★` : `C${ch}`, x, padT + (isHot ? 28 : 17));
+          }
+        }
       }
 
       // Zigbee 802.15.4 channel ticks (11..26)
@@ -1765,6 +1794,7 @@
     $('chkPeak').addEventListener('change', (e) => { sdr.showPeak = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
     $('chkDecay').addEventListener('change', (e) => { sdr.peakDecay = e.target.checked; });
     $('chkWifiBands').addEventListener('change', (e) => { sdr.showWifi = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
+    $('chkAllWifiCh').addEventListener('change', (e) => { sdr.showAllWifiCh = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
     $('chkBleMarkers').addEventListener('change', (e) => { sdr.showBle = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
     $('chkZigbeeBands').addEventListener('change', (e) => { sdr.showZigbee = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
     document.querySelectorAll('.pal-btn').forEach((b) => b.addEventListener('click', () => {

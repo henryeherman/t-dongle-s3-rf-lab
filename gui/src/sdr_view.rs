@@ -312,6 +312,7 @@ pub struct SdrUiState {
     pub avg_window: SdrAvgWindow,
     pub peak_decay: bool,
     pub show_wifi_bands: bool,
+    pub show_all_wifi_ch: bool,
     pub show_ble_markers: bool,
     pub show_zigbee_bands: bool,
     pub show_peak_hold: bool,
@@ -361,6 +362,7 @@ impl Default for SdrUiState {
             avg_window: SdrAvgWindow::W16,
             peak_decay: true,
             show_wifi_bands: true,
+            show_all_wifi_ch: true,
             show_ble_markers: true,
             show_zigbee_bands: false,
             show_peak_hold: true,
@@ -523,14 +525,26 @@ fn describe_freq(freq_mhz: f32) -> String {
     } else if (freq_mhz - 2480.0).abs() <= 0.75 {
         tags.push("BLE Adv Ch 39");
     }
-    if (2402.0..=2422.0).contains(&freq_mhz) {
-        tags.push("Wi-Fi Ch 1");
-    }
-    if (2427.0..=2447.0).contains(&freq_mhz) {
-        tags.push("Wi-Fi Ch 6");
-    }
-    if (2452.0..=2472.0).contains(&freq_mhz) {
-        tags.push("Wi-Fi Ch 11");
+    if (2402.0..=2482.0).contains(&freq_mhz) {
+        let ch = (((freq_mhz - 2412.0) / 5.0).round() as i32 + 1).clamp(1, 13);
+        let center = 2412.0 + (ch - 1) as f32 * 5.0;
+        if (freq_mhz - center).abs() <= 2.5 {
+            tags.push(match ch {
+                1 => "Wi-Fi Ch 1",
+                2 => "Wi-Fi Ch 2",
+                3 => "Wi-Fi Ch 3",
+                4 => "Wi-Fi Ch 4",
+                5 => "Wi-Fi Ch 5",
+                6 => "Wi-Fi Ch 6",
+                7 => "Wi-Fi Ch 7",
+                8 => "Wi-Fi Ch 8",
+                9 => "Wi-Fi Ch 9",
+                10 => "Wi-Fi Ch 10",
+                11 => "Wi-Fi Ch 11",
+                12 => "Wi-Fi Ch 12",
+                _ => "Wi-Fi Ch 13",
+            });
+        }
     }
     if tags.is_empty() {
         "2.4 GHz ISM".to_string()
@@ -672,6 +686,7 @@ pub fn draw_sdr_sidebar(
                 ui.checkbox(&mut sdr_ui.peak_decay, "Decay");
             }
             ui.checkbox(&mut sdr_ui.show_wifi_bands, "Wi-Fi");
+            ui.checkbox(&mut sdr_ui.show_all_wifi_ch, "Ch 1-11");
             ui.checkbox(&mut sdr_ui.show_ble_markers, "BLE");
             ui.checkbox(&mut sdr_ui.show_zigbee_bands, "Zigbee");
         });
@@ -1134,6 +1149,50 @@ pub fn draw_sdr_view(
                         Color32::from_rgb(148, 163, 184),
                     );
                 }
+            }
+        }
+    }
+
+    // All Wi-Fi Ch 1..13 center ticks + auto-highlight busiest 20 MHz channel (Ch 1..11)
+    if sdr_ui.show_all_wifi_ch {
+        let mut hottest: Option<(i32, f32)> = None;
+        for ch in 1..=11 {
+            let c = 2412.0 + (ch - 1) as f32 * 5.0;
+            if c >= start_mhz && c <= end_mhz {
+                let pwr = rms_band_dbm_range(&corr_avg, sdr.start_khz, sdr.step_khz, c - 10.0, c + 10.0);
+                if hottest.map(|(_, hp)| pwr > hp).unwrap_or(true) {
+                    hottest = Some((ch, pwr));
+                }
+            }
+        }
+        for ch in 1..=13 {
+            let c = 2412.0 + (ch - 1) as f32 * 5.0;
+            if c >= start_mhz && c <= end_mhz {
+                let x = freq_to_x(c);
+                let is_hot = hottest.map(|(hc, _)| hc == ch).unwrap_or(false);
+                let tick_col = if is_hot {
+                    Color32::from_rgba_unmultiplied(251, 146, 60, 220)
+                } else if ch <= 11 {
+                    Color32::from_rgba_unmultiplied(148, 163, 184, 130)
+                } else {
+                    Color32::from_rgba_unmultiplied(100, 116, 139, 90)
+                };
+                painter.line_segment(
+                    [Pos2::new(x, plot.min.y), Pos2::new(x, plot.min.y + if is_hot { 20.0 } else { 9.0 })],
+                    Stroke::new(if is_hot { 1.5_f32 } else { 1.0_f32 }, tick_col),
+                );
+                let lbl = if is_hot {
+                    format!("C{ch}★")
+                } else {
+                    format!("C{ch}")
+                };
+                painter.text(
+                    Pos2::new(x, plot.min.y + if is_hot { 26.0 } else { 15.0 }),
+                    Align2::CENTER_CENTER,
+                    lbl,
+                    FontId::monospace(if is_hot { 9.5 } else { 8.5 }),
+                    tick_col,
+                );
             }
         }
     }
