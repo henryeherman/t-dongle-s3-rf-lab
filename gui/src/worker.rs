@@ -141,6 +141,11 @@ pub struct WorkerHandle {
 }
 
 impl WorkerHandle {
+    #[cfg(test)]
+    pub fn from_sender_for_test(state: Arc<Mutex<SharedState>>, tx: Sender<UiCommand>) -> Self {
+        Self { state, tx }
+    }
+
     pub fn spawn(initial_port: Option<String>) -> Self {
         let state = Arc::new(Mutex::new(SharedState {
             available_ports: list_candidate_ports(),
@@ -1086,6 +1091,122 @@ fn crc16_ccitt(data: &[u8]) -> u16 {
     crc
 }
 
+#[derive(Debug, PartialEq)]
+struct ParsedSdrFrame {
+    start_khz: u32,
+    step_khz: u32,
+    rx_gain: u8,
+    lcd_mode: u8,
+    rbw_mode: u8,
+    seq: u32,
+    floor_dbm: f32,
+    bins: Vec<f32>,
+}
+
+/// Extracts and CRC16-CCITT-validates the next `SDR2` (high-res) or `SDR1`
+/// (legacy 80-bin) binary frame from `buf`, resyncing past garbage bytes.
+fn parse_next_sdr_frame(buf: &mut Vec<u8>) -> Option<ParsedSdrFrame> {
+    while buf.len() >= 26 {
+        let mut found = None;
+        for i in 0..=buf.len().saturating_sub(4) {
+            if &buf[i..i + 3] == b"SDR" {
+                if buf[i + 3] == b'2' {
+                    found = Some((i, 2u8));
+                    break;
+                } else if buf[i + 3] == b'1' {
+                    found = Some((i, 1u8));
+                    break;
+                }
+            }
+        }
+        let Some((pos, ver)) = found else {
+            let keep = buf.len().saturating_sub(3);
+            buf.drain(..keep);
+            return None;
+        };
+        if pos > 0 {
+            buf.drain(..pos);
+        }
+
+        if ver == 2 {
+            if buf.len() < 26 {
+                return None;
+            }
+            let num_bins = u16::from_le_bytes([buf[12], buf[13]]) as usize;
+            if num_bins == 0 || num_bins > 1024 {
+                buf.drain(..1);
+                continue;
+            }
+            let pkt_len = 24 + num_bins + 2;
+            if buf.len() < pkt_len {
+                return None;
+            }
+            let crc_want = u16::from_le_bytes([buf[24 + num_bins], buf[24 + num_bins + 1]]);
+            if crc16_ccitt(&buf[..24 + num_bins]) != crc_want {
+                buf.drain(..1);
+                continue;
+            }
+            let start_khz = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
+            let step_khz = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+            let rx_gain = buf[14];
+            let flags = buf[15];
+            let lcd_mode = flags & 0x03;
+            let rbw_mode = (flags >> 2) & 0x03;
+            let seq = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
+            let floor_qdb = i16::from_le_bytes([buf[20], buf[21]]);
+            let mut bins = Vec::with_capacity(num_bins);
+            for i in 0..num_bins {
+                bins.push(-100.0 + buf[24 + i] as f32 * 0.25);
+            }
+            buf.drain(..pkt_len);
+            return Some(ParsedSdrFrame {
+                start_khz,
+                step_khz,
+                rx_gain,
+                lcd_mode,
+                rbw_mode,
+                seq,
+                floor_dbm: floor_qdb as f32 / 4.0,
+                bins,
+            });
+        } else {
+            const FRAME_LEN: usize = 96;
+            if buf.len() < FRAME_LEN {
+                return None;
+            }
+            let crc_want = u16::from_le_bytes([buf[94], buf[95]]);
+            if crc16_ccitt(&buf[..94]) != crc_want {
+                buf.drain(..1);
+                continue;
+            }
+            let start_mhz = u16::from_le_bytes([buf[4], buf[5]]) as u32;
+            let num_bins = (buf[6] as usize).clamp(1, 80);
+            let rx_gain = buf[7];
+            let seq = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+            let lcd_mode = buf[92];
+            let mut bins = Vec::with_capacity(num_bins);
+            for i in 0..num_bins {
+                bins.push((buf[12 + i] as i8) as f32);
+            }
+            buf.drain(..FRAME_LEN);
+            let mut sorted = bins.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let floor_dbm = sorted[num_bins / 4];
+            return Some(ParsedSdrFrame {
+                start_khz: start_mhz * 1000,
+                step_khz: 1000,
+                rx_gain,
+                lcd_mode,
+                rbw_mode: 2,
+                seq,
+                floor_dbm,
+                bins,
+            });
+        }
+    }
+    None
+}
+
 impl SdrSession {
     fn poll_frames(&mut self, state: &Arc<Mutex<SharedState>>) -> bool {
         let mut tmp = [0u8; 1024];
@@ -1097,101 +1218,17 @@ impl SdrSession {
         }
 
         let mut parsed_any = false;
-        while self.buf.len() >= 26 {
-            // Sync to "SDR2" (high-res) or "SDR1" (legacy 80-bin).
-            let mut found = None;
-            for i in 0..=self.buf.len().saturating_sub(4) {
-                if &self.buf[i..i + 3] == b"SDR" {
-                    if self.buf[i + 3] == b'2' {
-                        found = Some((i, 2u8));
-                        break;
-                    } else if self.buf[i + 3] == b'1' {
-                        found = Some((i, 1u8));
-                        break;
-                    }
-                }
-            }
-            let Some((pos, ver)) = found else {
-                let keep = self.buf.len().saturating_sub(3);
-                self.buf.drain(..keep);
-                break;
-            };
-            if pos > 0 {
-                self.buf.drain(..pos);
-            }
-
-            let (start_khz, step_khz, rx_gain, lcd_mode, rbw_mode, seq, floor_f32, bins) =
-                if ver == 2 {
-                    if self.buf.len() < 26 {
-                        break;
-                    }
-                    let num_bins = u16::from_le_bytes([self.buf[12], self.buf[13]]) as usize;
-                    if num_bins == 0 || num_bins > 1024 {
-                        self.buf.drain(..1);
-                        continue;
-                    }
-                    let pkt_len = 24 + num_bins + 2;
-                    if self.buf.len() < pkt_len {
-                        break;
-                    }
-                    let crc_want =
-                        u16::from_le_bytes([self.buf[24 + num_bins], self.buf[24 + num_bins + 1]]);
-                    if crc16_ccitt(&self.buf[..24 + num_bins]) != crc_want {
-                        self.buf.drain(..1);
-                        continue;
-                    }
-                    let start_khz =
-                        u32::from_le_bytes([self.buf[4], self.buf[5], self.buf[6], self.buf[7]]);
-                    let step_khz =
-                        u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]]);
-                    let rx_gain = self.buf[14];
-                    let flags = self.buf[15];
-                    let lcd_mode = flags & 0x03;
-                    let rbw_mode = (flags >> 2) & 0x03;
-                    let seq =
-                        u32::from_le_bytes([self.buf[16], self.buf[17], self.buf[18], self.buf[19]]);
-                    let floor_qdb = i16::from_le_bytes([self.buf[20], self.buf[21]]);
-                    let mut bins = Vec::with_capacity(num_bins);
-                    for i in 0..num_bins {
-                        bins.push(-100.0 + self.buf[24 + i] as f32 * 0.25);
-                    }
-                    self.buf.drain(..pkt_len);
-                    (
-                        start_khz,
-                        step_khz,
-                        rx_gain,
-                        lcd_mode,
-                        rbw_mode,
-                        seq,
-                        floor_qdb as f32 / 4.0,
-                        bins,
-                    )
-                } else {
-                    const FRAME_LEN: usize = 96;
-                    if self.buf.len() < FRAME_LEN {
-                        break;
-                    }
-                    let crc_want = u16::from_le_bytes([self.buf[94], self.buf[95]]);
-                    if crc16_ccitt(&self.buf[..94]) != crc_want {
-                        self.buf.drain(..1);
-                        continue;
-                    }
-                    let start_mhz = u16::from_le_bytes([self.buf[4], self.buf[5]]) as u32;
-                    let num_bins = (self.buf[6] as usize).clamp(1, 80);
-                    let rx_gain = self.buf[7];
-                    let seq =
-                        u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]]);
-                    let lcd_mode = self.buf[92];
-                    let mut bins = Vec::with_capacity(num_bins);
-                    for i in 0..num_bins {
-                        bins.push((self.buf[12 + i] as i8) as f32);
-                    }
-                    self.buf.drain(..FRAME_LEN);
-                    let mut sorted = bins.clone();
-                    sorted.sort_by(|a, b| a.total_cmp(b));
-                    let fl = sorted[num_bins / 4];
-                    (start_mhz * 1000, 1000, rx_gain, lcd_mode, 2, seq, fl, bins)
-                };
+        while let Some(ParsedSdrFrame {
+            start_khz,
+            step_khz,
+            rx_gain,
+            lcd_mode,
+            rbw_mode,
+            seq,
+            floor_dbm: floor_f32,
+            bins,
+        }) = parse_next_sdr_frame(&mut self.buf)
+        {
 
             self.fps_frames += 1;
             let elapsed = self.fps_window_start.elapsed().as_secs_f32();
@@ -1410,5 +1447,116 @@ fn connect_any(
         st.last_error = Some(format!(
             "Opened {port_name}, but neither RF Lab RPC nor SDR Mode responded."
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_sdr2_packet(
+        start_khz: u32,
+        step_khz: u32,
+        rx_gain: u8,
+        lcd_mode: u8,
+        rbw_mode: u8,
+        seq: u32,
+        floor_qdb: i16,
+        qdb_bins: &[u8],
+    ) -> Vec<u8> {
+        let mut p = Vec::with_capacity(24 + qdb_bins.len() + 2);
+        p.extend_from_slice(b"SDR2");
+        p.extend_from_slice(&start_khz.to_le_bytes());
+        p.extend_from_slice(&step_khz.to_le_bytes());
+        p.extend_from_slice(&(qdb_bins.len() as u16).to_le_bytes());
+        p.push(rx_gain);
+        p.push((lcd_mode & 0x03) | ((rbw_mode & 0x03) << 2));
+        p.extend_from_slice(&seq.to_le_bytes());
+        p.extend_from_slice(&floor_qdb.to_le_bytes());
+        p.extend_from_slice(&0u16.to_le_bytes());
+        p.extend_from_slice(qdb_bins);
+        let crc = crc16_ccitt(&p);
+        p.extend_from_slice(&crc.to_le_bytes());
+        p
+    }
+
+    fn build_sdr1_packet(start_mhz: u16, rx_gain: u8, seq: u32, lcd_mode: u8, bins: &[i8; 80]) -> Vec<u8> {
+        let mut p = Vec::with_capacity(96);
+        p.extend_from_slice(b"SDR1");
+        p.extend_from_slice(&start_mhz.to_le_bytes());
+        p.push(80u8);
+        p.push(rx_gain);
+        p.extend_from_slice(&seq.to_le_bytes());
+        for &b in bins {
+            p.push(b as u8);
+        }
+        p.push(lcd_mode);
+        p.push(0);
+        let crc = crc16_ccitt(&p);
+        p.extend_from_slice(&crc.to_le_bytes());
+        p
+    }
+
+    #[test]
+    fn parses_sdr2_quarter_db_and_resyncs_past_garbage() {
+        let mut qbins = vec![48u8; 160]; // -100 + 48*0.25 = -88.0 dBm
+        qbins[70] = 162; // -100 + 162*0.25 = -59.5 dBm
+        let pkt = build_sdr2_packet(2_402_000, 500, 60, 2, 1, 42, -352, &qbins);
+        assert_eq!(pkt.len(), 186);
+
+        let mut buf = vec![0xAA, 0x55, b'S', b'D', 0x00]; // garbage prefix
+        buf.extend_from_slice(&pkt);
+
+        let f = parse_next_sdr_frame(&mut buf).expect("valid SDR2 frame");
+        assert_eq!(f.start_khz, 2_402_000);
+        assert_eq!(f.step_khz, 500);
+        assert_eq!(f.rx_gain, 60);
+        assert_eq!(f.lcd_mode, 2);
+        assert_eq!(f.rbw_mode, 1);
+        assert_eq!(f.seq, 42);
+        assert!((f.floor_dbm - (-88.0)).abs() < 1e-4);
+        assert_eq!(f.bins.len(), 160);
+        assert!((f.bins[0] - (-88.0)).abs() < 1e-4);
+        assert!((f.bins[70] - (-59.5)).abs() < 1e-4);
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn rejects_corrupted_sdr2_crc_and_recovers_next_frame() {
+        let qbins = vec![60u8; 160];
+        let mut bad = build_sdr2_packet(2_427_000, 125, 48, 0, 0, 1, -340, &qbins);
+        bad[50] ^= 0xFF; // corrupt payload
+        let good = build_sdr2_packet(2_427_000, 125, 48, 0, 0, 2, -340, &qbins);
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&bad);
+        buf.extend_from_slice(&good);
+
+        let f = parse_next_sdr_frame(&mut buf).expect("recovers second frame");
+        assert_eq!(f.seq, 2);
+        assert_eq!(f.step_khz, 125);
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn parses_legacy_sdr1_frame_and_buffers_truncated() {
+        let mut bins = [-86i8; 80];
+        bins[35] = -52;
+        let pkt = build_sdr1_packet(2402, 56, 7, 1, &bins);
+        assert_eq!(pkt.len(), 96);
+
+        // Truncated frame must return None without losing buffered bytes
+        let mut buf = pkt[..60].to_vec();
+        assert!(parse_next_sdr_frame(&mut buf).is_none());
+        assert_eq!(buf.len(), 60);
+
+        buf.extend_from_slice(&pkt[60..]);
+        let f = parse_next_sdr_frame(&mut buf).expect("complete SDR1 frame");
+        assert_eq!(f.start_khz, 2_402_000);
+        assert_eq!(f.step_khz, 1000);
+        assert_eq!(f.seq, 7);
+        assert_eq!(f.rbw_mode, 2);
+        assert!((f.bins[35] - (-52.0)).abs() < 1e-4);
+        assert!(buf.is_empty());
     }
 }

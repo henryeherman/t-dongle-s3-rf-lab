@@ -1,0 +1,62 @@
+name: CI (Unit & Mock-Hardware Tests)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  rust-unit-tests:
+    name: Rust Studio Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui
+      - name: Run cargo test
+        working-directory: gui
+        run: cargo test --locked || cargo test
+
+  web-studio-and-docs-tests:
+    name: Web Studio & Docs JS Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax-check Web Studio & Docs scripts
+        run: |
+          node --check web-studio/js/tdongle_webserial.js
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          for path, pat, extra in [
+              ("web-studio/index.html", r'<script type="module">(.*?)</script>', ["--input-type=module"]),
+              ("docs/math.html", r'<script>(.*?)</script>', []),
+          ]:
+              html = pathlib.Path(path).read_text()
+              m = re.search(pat, html, re.S)
+              assert m, f"No script in {path}"
+              p = subprocess.run(["node", *extra, "--check"], input=m.group(1), text=True, capture_output=True)
+              assert p.returncode == 0, f"{path}: {p.stderr}"
+              print("JS syntax OK:", path)
+          PY
+      - name: Run Web Studio mock-serial unit tests
+        run: node --test web-studio/test/tdongle_webserial.test.mjs
+
+  mock-dongle-tests:
+    name: Virtual PTY Mock Dongle Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pyserial & pytest
+        run: pip install pyserial pytest
+      - name: Run PTY mock dongle tests (SDR2 + swap)
+        run: pytest -v tools/test_mock_dongle.py

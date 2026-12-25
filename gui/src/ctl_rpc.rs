@@ -528,3 +528,40 @@ pub fn send_ctl_command(socket_path: &str, cmd_line: &str) -> Result<String, Str
         .map_err(|e| format!("Read failed: {e}"))?;
     Ok(resp.trim().to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn ctl_sdr_commands_parse_and_queue_actions() {
+        let state = Arc::new(Mutex::new(SharedState::default()));
+        let (tx, rx) = mpsc::channel();
+        let worker = WorkerHandle::from_sender_for_test(state.clone(), tx);
+        let quit = Arc::new(Mutex::new(false));
+
+        let r1 = handle_command("sdr-span ch6", &state, &worker, &quit);
+        assert!(r1.contains("\"ok\":true") && r1.contains("2427000"), "{r1}");
+        assert!(matches!(rx.try_recv(), Ok(UiCommand::SdrTune { start_khz: 2_427_000, step_khz: 125 })));
+
+        let r2 = handle_command("sdr-rbw narrow", &state, &worker, &quit);
+        assert!(r2.contains("\"rbw_mode\":0"), "{r2}");
+        assert!(matches!(rx.try_recv(), Ok(UiCommand::SdrSetRbw(0))));
+
+        let r3 = handle_command("sdr-palette plasma", &state, &worker, &quit);
+        assert!(r3.contains("\"ok\":true"), "{r3}");
+
+        let r4 = handle_command("sdr-marker 2437.0 2448.0", &state, &worker, &quit);
+        assert!(r4.contains("\"ok\":true"), "{r4}");
+
+        let r5 = handle_command("sdr-baseline capture", &state, &worker, &quit);
+        assert!(r5.contains("\"ok\":true"), "{r5}");
+
+        let r_bad = handle_command("sdr-span bogus", &state, &worker, &quit);
+        assert!(r_bad.contains("\"ok\":false"), "{r_bad}");
+
+        let pending = state.lock().unwrap().pending_sdr_actions.len();
+        assert_eq!(pending, 3);
+    }
+}

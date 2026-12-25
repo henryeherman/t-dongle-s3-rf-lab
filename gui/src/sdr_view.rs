@@ -1750,3 +1750,92 @@ pub fn draw_sdr_view(
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_sdr_state() -> SdrState {
+        let mut s = SdrState::default();
+        s.start_khz = 2_402_000;
+        s.step_khz = 500;
+        s.bins = vec![-88.0; 160];
+        // Inject a 2448 MHz spur (bin 92) and a Ch 6 peak at 2437 MHz (bin 70)
+        s.bins[70] = -60.0;
+        s.bins[92] = -70.0;
+        s.avg_bins = s.bins.clone();
+        s.peak_bins = s.bins.clone();
+        s.floor_dbm = -88;
+        s.floor_dbm_f32 = -88.0;
+        s.waterfall.push_front(s.bins.clone());
+        s
+    }
+
+    #[test]
+    fn palette_lookup_and_clamping() {
+        assert_eq!(SdrPalette::from_name("sdr++"), Some(SdrPalette::SdrPlusPlus));
+        assert_eq!(SdrPalette::from_name("INFERNO"), Some(SdrPalette::Inferno));
+        assert_eq!(SdrPalette::from_name("unknown"), None);
+        // Extremes clamp cleanly without panicking
+        let lo = SdrPalette::SdrPlusPlus.color_rgb(-120.0, -96.0, -35.0);
+        let hi = SdrPalette::SdrPlusPlus.color_rgb(-10.0, -96.0, -35.0);
+        assert_eq!(lo, [0, 0, 28]);
+        assert_eq!(hi, [255, 255, 255]);
+    }
+
+    #[test]
+    fn clamp_start_khz_respects_2400_to_2485_band() {
+        assert_eq!(clamp_start_khz(2_390_000, 500, 160), MIN_BAND_KHZ);
+        // 160 bins * 500 kHz = 80,000 kHz span -> max start = 2,485,000 - 79,500 = 2,405,500
+        assert_eq!(clamp_start_khz(2_460_000, 500, 160), 2_405_500);
+        // Narrow 5 MHz span centered in-band stays untouched
+        assert_eq!(clamp_start_khz(2_423_500, 32, 160), 2_423_500);
+    }
+
+    #[test]
+    fn spur_baseline_cancels_fixed_spurs_non_destructively() {
+        let sdr = sample_sdr_state();
+        let mut ui = SdrUiState::default();
+        ui.disp_avg = sdr.bins.clone();
+        ui.capture_baseline(&sdr);
+        assert!(ui.baseline_enabled);
+        assert!(ui.baseline_matches(&sdr));
+        // Spur at bin 92 (-70 dBm vs -88 dBm median floor) gets a +18 dB offset
+        let off_spur = ui.spur_offset(&sdr, 92);
+        assert!((off_spur - 18.0).abs() < 0.5, "got {off_spur}");
+        assert!((sdr.bins[92] - off_spur - (-88.0)).abs() < 0.5);
+
+        // Changing tuning invalidates baseline match automatically
+        let mut zoomed = sdr.clone();
+        zoomed.step_khz = 125;
+        assert!(!ui.baseline_matches(&zoomed));
+        assert_eq!(ui.spur_offset(&zoomed, 92), 0.0);
+    }
+
+    #[test]
+    fn markers_freq_to_bin_and_rms_band_power() {
+        let sdr = sample_sdr_state();
+        assert_eq!(SdrUiState::freq_to_bin(&sdr, 2402.0), Some(0));
+        assert_eq!(SdrUiState::freq_to_bin(&sdr, 2437.0), Some(70));
+        assert_eq!(SdrUiState::freq_to_bin(&sdr, 2500.0), None);
+
+        let mut ui = SdrUiState::default();
+        ui.place_marker(2437.0);
+        assert_eq!(ui.marker1_mhz, Some(2437.0));
+        assert_eq!(ui.marker2_mhz, None);
+        ui.place_marker(2448.0);
+        assert_eq!(ui.marker2_mhz, Some(2448.0));
+
+        // Linear-power RMS over Ch 6 (contains -60 dBm peak) > quiet Ch 1 (-88 dBm)
+        let ch1 = rms_band_dbm_range(&sdr.bins, sdr.start_khz, sdr.step_khz, 2402.0, 2422.0);
+        let ch6 = rms_band_dbm_range(&sdr.bins, sdr.start_khz, sdr.step_khz, 2427.0, 2447.0);
+        assert!(ch6 > ch1 + 10.0, "ch6={ch6} ch1={ch1}");
+
+        // apply_sdr_ui_action updates markers, range, and palette cleanly
+        apply_sdr_ui_action(&mut ui, &sdr, SdrUiAction::SetPalette(SdrPalette::Turbo));
+        assert_eq!(ui.palette, SdrPalette::Turbo);
+        apply_sdr_ui_action(&mut ui, &sdr, SdrUiAction::SetRange { min_db: -95.0, max_db: -40.0 });
+        assert_eq!(ui.min_db, -95.0);
+        assert_eq!(ui.max_db, -40.0);
+    }
+}
