@@ -500,49 +500,97 @@ export class TDongleWebSerial {
     }
     const opts = anyPort ? {} : { filters: [{ usbVendorId: 0x303a }, { usbVendorId: 0x2fe3 }] };
     this.port = await navigator.serial.requestPort(opts);
-    // Only open if not already open (e.g. after a firmware reboot where Chrome
-    // kept the SerialPort handle open).
-    if (!this.port.readable || !this.port.writable) {
-      try {
-        await this.port.open({ baudRate: 115200 });
-      } catch (err) {
-        if (!String(err).includes("already open")) throw err;
+
+    try {
+      // Only open if not already open (e.g. after a firmware reboot where Chrome
+      // kept the SerialPort handle open).
+      if (!this.port.readable || !this.port.writable) {
+        try {
+          await this.port.open({ baudRate: 115200 });
+        } catch (err) {
+          if (!String(err).includes("already open")) throw err;
+        }
       }
-    }
-    this.writer = this.port.writable.getWriter();
-    this.reader = this.port.readable.getReader();
-    this.running = true;
-    this.sdrBuf = [];
-    this.rawProbeBuf = [];
+      if (this.port.readable?.locked || this.port.writable?.locked) {
+        throw new Error(
+          "Serial port is still locked by an earlier session. Close other Studio tabs or reload this tab and try again."
+        );
+      }
 
-    this._readLoopPromise = this._readLoop();
+      // Assert DTR=true, RTS=false so ESP32-S3 USB-Serial/JTAG (303a:1001) flushes TX
+      // and never stays in reset/paused state on Linux/ChromeOS.
+      try {
+        await this.port.setSignals({ dataTerminalReady: true, requestToSend: false });
+      } catch (_) {}
 
-    // 1. Probe SDR Mode first (harmless 'qp' ping — ignored by RF Lab HDLC)
-    this.probingSdr = true;
-    await this.writeRaw(textEnc.encode("qp"));
-    const sdrVer = await this._waitForSdrPing(350);
-    this.probingSdr = false;
-
-    if (sdrVer > 0) {
-      this.mode = "sdr";
+      this.writer = this.port.writable.getWriter();
+      this.reader = this.port.readable.getReader();
+      this.running = true;
       this.sdrBuf = [];
-      // Request high-res SDR2 (160-bin 0.25 dB) if supported, else legacy SDR1.
-      await this.writeRaw(textEnc.encode(sdrVer >= 2 ? "B" : "b"));
-      return { mode: "sdr", version: sdrVer };
-    }
+      this.rawProbeBuf = [];
+      this.probingSdr = true;
 
-    // 2. Otherwise verify RF Lab Mode (Pigweed HDLC RPC)
-    this.mode = "rflab";
-    const status = await this.getStatus();
-    return { mode: "rflab", status };
+      this._readLoopPromise = this._readLoop();
+
+      // 1. Probe SDR Mode first (harmless 'qp' ping — ignored by RF Lab HDLC).
+      // Retry once after 450 ms in case a 160-bin sweep was mid-flight when 'qp' arrived.
+      await new Promise((r) => setTimeout(r, 40));
+      await this._writeWithTimeout(textEnc.encode("qp"), 1500);
+      let sdrVer = await this._waitForSdrPing(450);
+      if (sdrVer === 0) {
+        await this._writeWithTimeout(textEnc.encode("qp"), 1500);
+        sdrVer = await this._waitForSdrPing(450);
+      }
+      this.probingSdr = false;
+
+      if (sdrVer > 0) {
+        this.mode = "sdr";
+        this.sdrBuf = [];
+        // Request high-res SDR2 (160-bin 0.25 dB) if supported, else legacy SDR1.
+        await this._writeWithTimeout(textEnc.encode(sdrVer >= 2 ? "B" : "b"), 1500);
+        return { mode: "sdr", version: sdrVer };
+      }
+
+      // 2. Otherwise verify RF Lab Mode (Pigweed HDLC RPC)
+      this.mode = "rflab";
+      const status = await this.getStatus();
+      return { mode: "rflab", status };
+    } catch (err) {
+      await this.disconnect();
+      throw err;
+    }
+  }
+
+  async _writeWithTimeout(u8, ms = 1500) {
+    let timer;
+    try {
+      await Promise.race([
+        this.writeRaw(u8),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Serial write timeout — check USB cable or reload tab")), ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async _waitForSdrPing(ms) {
     const deadline = performance.now() + ms;
     while (performance.now() < deadline) {
-      const txt = textDec.decode(new Uint8Array(this.rawProbeBuf));
-      if (txt.includes("T-DONGLE-SDR2") || txt.includes("SDR2")) return 2;
-      if (txt.includes("T-DONGLE-SDR") || txt.includes("SDR1")) return 1;
+      if (this.rawProbeBuf.length > 0) {
+        // Check raw binary magic first ("SDR2" / "SDR1") in case stream is already active
+        const b = this.rawProbeBuf;
+        for (let i = 0; i <= b.length - 4; i++) {
+          if (b[i] === 0x53 && b[i + 1] === 0x44 && b[i + 2] === 0x52) {
+            if (b[i + 3] === 0x32) return 2;
+            if (b[i + 3] === 0x31) return 1;
+          }
+        }
+        const txt = textDec.decode(new Uint8Array(b));
+        if (txt.includes("T-DONGLE-SDR2")) return 2;
+        if (txt.includes("T-DONGLE-SDR")) return 1;
+      }
       await new Promise((r) => setTimeout(r, 30));
     }
     return 0;
@@ -550,9 +598,10 @@ export class TDongleWebSerial {
 
   async disconnect() {
     this.running = false;
+    this.probingSdr = false;
     try {
       if (this.mode === "sdr" && this.writer) {
-        await this.writeRaw(textEnc.encode("q"));
+        await this._writeWithTimeout(textEnc.encode("q"), 300);
       }
     } catch (_) {}
     try { if (this.reader) await this.reader.cancel(); } catch (_) {}

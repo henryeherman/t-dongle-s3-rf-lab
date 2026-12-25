@@ -239,6 +239,7 @@
       <div style="font-size:0.86rem;color:var(--muted);">
         Tip: If you're on a school Chromebook where IT blocks USB Serial, you can still explore the interactive simulators on the <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/" target="_blank">RF Lab Docs</a>.
       </div>
+      <div id="connectError" class="banner warn hidden" style="margin:12px 0 0;border-color:rgba(248,113,113,0.6);background:rgba(248,113,113,0.12);color:#fecaca;"></div>
     </div>
 
     <!-- =================================================================== -->
@@ -547,7 +548,7 @@
   </div>
 
   <script type="module">
-    import { TDongleWebSerial } from './js/tdongle_webserial.js';
+    import { TDongleWebSerial } from './js/tdongle_webserial.js?v=sdr2';
 
     const $ = (id) => document.getElementById(id);
     if (!TDongleWebSerial.isSupported()) {
@@ -1160,30 +1161,57 @@
     // Connection Lifecycle
     // -----------------------------------------------------------------------
     let client = null;
+    let isConnecting = false;
 
-    function setUiDisconnected(msg = 'Disconnected') {
+    function setUiDisconnected(msg = 'Disconnected', isError = false) {
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       pollBusy = false;
+      isConnecting = false;
       lastDongleView = null;
       $('statusDot').className = 'dot';
       $('statusText').textContent = msg;
+      $('statusText').style.color = isError ? '#f87171' : 'var(--muted)';
+      $('btnConnect').disabled = false;
+      $('btnConnectAny').disabled = false;
       $('btnConnect').classList.remove('hidden');
       $('btnConnectAny').classList.remove('hidden');
       $('btnDisconnect').classList.add('hidden');
       $('welcomeCard').classList.remove('hidden');
       $('sdrPanel').classList.add('hidden');
       $('rflabPanel').classList.add('hidden');
+      const errBox = $('connectError');
+      if (isError) {
+        errBox.textContent = msg;
+        errBox.classList.remove('hidden');
+      } else {
+        errBox.textContent = '';
+        errBox.classList.add('hidden');
+      }
     }
 
     async function doConnect(anyPort = false) {
+      if (isConnecting) return;
+      isConnecting = true;
+      $('connectError').classList.add('hidden');
+      $('btnConnect').disabled = true;
+      $('btnConnectAny').disabled = true;
       try {
-        $('statusText').textContent = 'Connecting...';
+        if (client) {
+          await client.disconnect().catch(() => {});
+          client = null;
+        }
+        $('statusText').textContent = 'Connecting (probing SDR / RF Lab)...';
+        $('statusText').style.color = 'var(--cyan)';
         client = new TDongleWebSerial({
           onLog: appendLog,
           onSdrFrame,
           onDisconnect: () => setUiDisconnected('Disconnected'),
         });
         const info = await client.connect({ anyPort });
+        isConnecting = false;
+        $('btnConnect').disabled = false;
+        $('btnConnectAny').disabled = false;
+        $('statusText').style.color = 'var(--muted)';
         $('btnConnect').classList.add('hidden');
         $('btnConnectAny').classList.add('hidden');
         $('btnDisconnect').classList.remove('hidden');
@@ -1191,7 +1219,7 @@
 
         if (info.mode === 'sdr') {
           $('statusDot').className = 'dot sdr';
-          $('statusText').textContent = 'SDR Spectrum Mode';
+          $('statusText').textContent = info.version >= 2 ? 'SDR2 High-Res Mode' : 'SDR Spectrum Mode';
           $('sdrPanel').classList.remove('hidden');
           $('rflabPanel').classList.add('hidden');
           sdr.wf = [];
@@ -1208,7 +1236,16 @@
           pollTimer = setInterval(rfPollTick, 900);
         }
       } catch (err) {
-        setUiDisconnected(`Error: ${err.message || err}`);
+        if (client) {
+          await client.disconnect().catch(() => {});
+          client = null;
+        }
+        const msg = err?.message || String(err);
+        if (err?.name === 'NotFoundError' || msg.includes('No port selected')) {
+          setUiDisconnected('Disconnected', false);
+        } else {
+          setUiDisconnected(`Connection failed: ${msg}`, true);
+        }
       }
     }
 

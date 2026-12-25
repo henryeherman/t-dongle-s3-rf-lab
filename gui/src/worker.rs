@@ -1274,11 +1274,18 @@ fn try_connect_sdr(
     let _ = port.write_all(b"qp");
     let _ = port.flush();
 
-    let deadline = Instant::now() + Duration::from_millis(250);
+    let start = Instant::now();
+    let deadline = start + Duration::from_millis(550);
+    let mut retried = false;
     let mut probe_buf = Vec::new();
     let mut tmp = [0u8; 256];
     let mut sdr_ver = 0u8;
     while Instant::now() < deadline {
+        if !retried && start.elapsed() >= Duration::from_millis(260) {
+            retried = true;
+            let _ = port.write_all(b"qp");
+            let _ = port.flush();
+        }
         match port.read(&mut tmp) {
             Ok(n) if n > 0 => {
                 probe_buf.extend_from_slice(&tmp[..n]);
