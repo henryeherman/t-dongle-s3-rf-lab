@@ -83,6 +83,7 @@ const METH = {
   STORAGE_SAVE_CONFIG: hash65599("SaveConfig"),
   STORAGE_WRITE_FILE_CHUNK: hash65599("WriteFileChunk"),
   STORAGE_DELETE_FILE: hash65599("DeleteFile"),
+  STORAGE_FORMAT_SD: hash65599("FormatSd"),
   STORAGE_ENTER_USB_DRIVE_MODE: hash65599("EnterUsbDriveMode"),
   STORAGE_EXIT_USB_DRIVE_MODE: hash65599("ExitUsbDriveMode"),
   APPLY_SD_UPDATE: hash65599("ApplySdUpdate"),
@@ -482,6 +483,7 @@ export class TDongleWebSerial {
     this.running = false;
     this.nextCallId = 1;
     this.pending = new Map(); // key = `${svc}:${meth}:${callId}`
+    this._rpcChain = Promise.resolve();
     this.hdlc = new HdlcDecoder();
     this.sdrBuf = [];
     this.rawProbeBuf = [];
@@ -688,29 +690,39 @@ export class TDongleWebSerial {
   }
 
   _rpcCall(serviceId, methodId, payload = new Uint8Array(0), { streaming = false, timeoutMs = 4000 } = {}) {
-    const callId = this.nextCallId++;
-    const w = new PbWriter();
-    w.int32(1, PKT_TYPE.REQUEST);
-    w.uint32(2, CHANNEL_ID);
-    w.fixed32(3, serviceId);
-    w.fixed32(4, methodId);
-    w.bytes(5, payload);
-    w.uint32(7, callId);
-    const frame = encodeHdlcFrame(HDLC_ADDR_RPC, w.finish());
+    // Serialize RPCs so background polling never overlaps user actions on the
+    // single-threaded ESP32-S3 Pigweed RPC server or Web Serial WritableStream.
+    const run = () => {
+      if (!this.running || !this.writer) {
+        return Promise.reject(new Error("Serial port not open"));
+      }
+      const callId = this.nextCallId++;
+      const w = new PbWriter();
+      w.int32(1, PKT_TYPE.REQUEST);
+      w.uint32(2, CHANNEL_ID);
+      w.fixed32(3, serviceId);
+      w.fixed32(4, methodId);
+      w.bytes(5, payload);
+      w.uint32(7, callId);
+      const frame = encodeHdlcFrame(HDLC_ADDR_RPC, w.finish());
 
-    const key = `${serviceId}:${methodId}:${callId}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(key);
-        reject(new Error("RPC timeout"));
-      }, timeoutMs);
-      this.pending.set(key, { resolve, reject, timer, streaming, chunks: [] });
-      this.writeRaw(frame).catch((e) => {
-        clearTimeout(timer);
-        this.pending.delete(key);
-        reject(e);
+      const key = `${serviceId}:${methodId}:${callId}`;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pending.delete(key);
+          reject(new Error("RPC timeout"));
+        }, timeoutMs);
+        this.pending.set(key, { resolve, reject, timer, streaming, chunks: [] });
+        this.writeRaw(frame).catch((e) => {
+          clearTimeout(timer);
+          this.pending.delete(key);
+          reject(e);
+        });
       });
-    });
+    };
+    const next = this._rpcChain.then(run, run);
+    this._rpcChain = next.catch(() => {});
+    return next;
   }
 
   // --- SDR Mode Controls ---
@@ -859,7 +871,14 @@ export class TDongleWebSerial {
   async sdDeleteFile(path) {
     const w = new PbWriter();
     w.string(1, path);
-    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_DELETE_FILE, w.finish(), { timeoutMs: 5000 });
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_DELETE_FILE, w.finish(), { timeoutMs: 8000 });
+    return decodeSdAction(raw);
+  }
+  async sdFormat(maxSizeMb = 8192) {
+    const w = new PbWriter();
+    w.uint32(1, maxSizeMb >>> 0);
+    w.bool(2, true);
+    const raw = await this._rpcCall(SVC.STORAGE, METH.STORAGE_FORMAT_SD, w.finish(), { timeoutMs: 45000 });
     return decodeSdAction(raw);
   }
   async enterUsbDriveMode() {

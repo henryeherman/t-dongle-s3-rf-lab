@@ -324,6 +324,7 @@
               <button id="btnSdLog" class="ui-btn" style="font-size:0.78rem;">📝 Start CSV Log</button>
               <button id="btnSdShot" class="ui-btn" style="font-size:0.78rem;">📷 Save BMP</button>
               <button id="btnSdCfg" class="ui-btn" style="font-size:0.78rem;">💾 Save Config</button>
+              <button id="btnSdFormat" class="ui-btn" style="font-size:0.78rem;color:#fca5a5;">🧹 Format SD (8G)</button>
             </div>
             <button id="btnEnterSdr" class="ui-btn purple" style="width:100%;margin-bottom:6px;">📡 Switch to SDR Spectrum Mode</button>
             <button id="btnUsbDrive" class="ui-btn" style="width:100%;">💾 Switch to USB Flash Drive Mode</button>
@@ -410,6 +411,7 @@
                 <button id="btnSaveWifiCell" class="ui-btn green" style="font-size:0.8rem;">💾 Save to SD (track_wifi.txt)</button>
                 <button id="btnDlWifiCell" class="ui-btn" style="font-size:0.8rem;">⬇️ Download</button>
                 <button id="btnClearWifiCell" class="ui-btn" style="font-size:0.8rem;">🗑 Clear SD</button>
+                <span id="wifiCellMsg" style="font-size:0.78rem;color:var(--yellow);"></span>
               </div>
               <div style="max-height:270px;overflow-y:auto;">
                 <table>
@@ -488,6 +490,7 @@
                 <button id="btnSaveBleCell" class="ui-btn green" style="font-size:0.8rem;">💾 Save to SD (track_ble.txt)</button>
                 <button id="btnDlBleCell" class="ui-btn" style="font-size:0.8rem;">⬇️ Download</button>
                 <button id="btnClearBleCell" class="ui-btn" style="font-size:0.8rem;">🗑 Clear SD</button>
+                <span id="bleCellMsg" style="font-size:0.78rem;color:var(--yellow);"></span>
               </div>
               <div style="max-height:270px;overflow-y:auto;">
                 <table>
@@ -840,8 +843,9 @@
     }
 
     function selectStage(viewId) {
-      // Fallback Link(3) -> Overview(0) if pressed on dongle
-      const stageId = document.getElementById(`stage-${viewId}`) ? viewId : 0;
+      // Map Hunt Wi-Fi (8) / Hunt BLE (9) to Distance Radar (7); unknown -> Overview (0)
+      const mapped = (viewId === 8 || viewId === 9) ? 7 : viewId;
+      const stageId = document.getElementById(`stage-${mapped}`) ? mapped : 0;
       activeView = stageId;
       document.querySelectorAll('.view-stage').forEach((el) => el.classList.add('hidden'));
       const activeEl = document.getElementById(`stage-${stageId}`);
@@ -950,8 +954,12 @@
       ].join('');
     }
 
+    let pollBusy = false;
+    let lastDongleView = null;
+
     async function rfPollTick() {
-      if (!client || client.mode !== 'rflab' || !client.running) return;
+      if (!client || client.mode !== 'rflab' || !client.running || pollBusy) return;
+      pollBusy = true;
       pollTickCount++;
       try {
         const st = await client.getStatus();
@@ -962,9 +970,10 @@
         $('petEmoji').textContent = currentSpecies === 1 ? '🐶' : '🐱';
         $('petTitle').textContent = currentSpecies === 1 ? 'RF Puppy' : 'RF Kitten';
         $('petMoodLine').textContent = `Mood: ${st.petMood || 'awake'}`;
-        if ($('chkFollowBoot').checked && st.activeView !== activeView) {
+        if ($('chkFollowBoot').checked && st.activeView !== lastDongleView) {
           selectStage(st.activeView);
         }
+        lastDongleView = st.activeView;
         if ($('chkMirror').checked) {
           const fb = await client.captureScreen();
           lcdCtx.putImageData(new ImageData(fb.rgba, fb.width, fb.height), 0, 0);
@@ -997,7 +1006,9 @@
           drawChannelReport(rep);
         }
         if (activeView === 0) renderOverview();
-      } catch (_) {}
+      } catch (_) {} finally {
+        pollBusy = false;
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -1007,6 +1018,8 @@
 
     function setUiDisconnected(msg = 'Disconnected') {
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      pollBusy = false;
+      lastDongleView = null;
       $('statusDot').className = 'dot';
       $('statusText').textContent = msg;
       $('btnConnect').classList.remove('hidden');
@@ -1147,6 +1160,16 @@
         $('rfNotice').textContent = r.message || (r.ok ? 'Saved config.ini' : 'Save failed');
       } catch (e) { $('rfNotice').textContent = `Save failed: ${e.message}`; }
     });
+    $('btnSdFormat').addEventListener('click', async () => {
+      if (!client) return;
+      if (!confirm('Erase ALL files on the microSD card and format as 8 GiB FAT32 (TDONGLE)?')) return;
+      $('rfNotice').textContent = 'Formatting microSD as 8 GiB FAT32...';
+      try {
+        const r = await client.sdFormat(8192);
+        $('rfNotice').textContent = r.message || (r.ok ? 'Formatted FAT32' : 'Format failed');
+        client.getStorageInfo().then(updateStorageUi).catch(() => {});
+      } catch (e) { $('rfNotice').textContent = `Format failed: ${e.message}`; }
+    });
     $('btnUsbDrive').addEventListener('click', async () => {
       if (!client) return;
       try {
@@ -1216,50 +1239,102 @@
 
     $('btnSaveWifiCell').addEventListener('click', async () => {
       if (!client) return;
-      if (selectedWifi.size === 0) { $('rfNotice').textContent = 'Check one or more Wi-Fi APs first!'; return; }
+      if (selectedWifi.size === 0) {
+        const msg = 'Check one or more Wi-Fi APs first!';
+        $('rfNotice').textContent = msg; $('wifiCellMsg').textContent = msg;
+        return;
+      }
       const txt = buildCellFileText(selectedWifi, $('wifiCellEnv').value, $('wifiCellAuto').checked, selectedWifi.size > 1 ? 'WiFi Cells' : 'WiFi Hunt');
+      $('wifiCellMsg').textContent = 'Saving...';
       try {
         const r = await client.sdWriteFile('track_wifi.txt', txt);
-        $('rfNotice').textContent = r.ok
+        const msg = r.ok
           ? `Saved /SD:/track_wifi.txt (${selectedWifi.size} target${selectedWifi.size > 1 ? 's' : ''}) — Hunt Wi-Fi unlocked!`
           : `Save failed: ${r.message}`;
-      } catch (e) { $('rfNotice').textContent = `Save failed: ${e.message}`; }
+        $('rfNotice').textContent = msg; $('wifiCellMsg').textContent = msg;
+      } catch (e) {
+        const msg = `Save failed: ${e.message}`;
+        $('rfNotice').textContent = msg; $('wifiCellMsg').textContent = msg;
+      }
     });
     $('btnDlWifiCell').addEventListener('click', () => {
-      if (selectedWifi.size === 0) { $('rfNotice').textContent = 'Check one or more Wi-Fi APs first!'; return; }
+      if (selectedWifi.size === 0) {
+        const msg = 'Check one or more Wi-Fi APs first!';
+        $('rfNotice').textContent = msg; $('wifiCellMsg').textContent = msg;
+        return;
+      }
       const txt = buildCellFileText(selectedWifi, $('wifiCellEnv').value, $('wifiCellAuto').checked, selectedWifi.size > 1 ? 'WiFi Cells' : 'WiFi Hunt');
       downloadTextFile('track_wifi.txt', txt);
     });
     $('btnClearWifiCell').addEventListener('click', async () => {
       if (!client) return;
+      $('wifiCellMsg').textContent = 'Clearing...';
       try {
         const r = await client.sdDeleteFile('track_wifi.txt');
-        $('rfNotice').textContent = r.message || 'Cleared track_wifi.txt';
-      } catch (e) { $('rfNotice').textContent = `Clear failed: ${e.message}`; }
+        const alreadyGone = !r.ok && /\(-2\)|not found/i.test(r.message || '');
+        const msg = r.ok
+          ? (r.message || 'Cleared track_wifi.txt')
+          : (alreadyGone ? 'Already cleared (no track_wifi.txt on SD)' : `Clear failed: ${r.message}`);
+        if (r.ok || alreadyGone) {
+          selectedWifi.clear();
+          document.querySelectorAll('.wifi-chk').forEach((c) => { c.checked = false; });
+          updateCellSelUi();
+        }
+        $('rfNotice').textContent = msg; $('wifiCellMsg').textContent = msg;
+      } catch (e) {
+        const msg = `Clear failed: ${e.message}`;
+        $('rfNotice').textContent = msg; $('wifiCellMsg').textContent = msg;
+      }
     });
 
     $('btnSaveBleCell').addEventListener('click', async () => {
       if (!client) return;
-      if (selectedBle.size === 0) { $('rfNotice').textContent = 'Check one or more BLE devices first!'; return; }
+      if (selectedBle.size === 0) {
+        const msg = 'Check one or more BLE devices first!';
+        $('rfNotice').textContent = msg; $('bleCellMsg').textContent = msg;
+        return;
+      }
       const txt = buildCellFileText(selectedBle, $('bleCellEnv').value, $('bleCellAuto').checked, selectedBle.size > 1 ? 'BLE Cells' : 'BLE Hunt');
+      $('bleCellMsg').textContent = 'Saving...';
       try {
         const r = await client.sdWriteFile('track_ble.txt', txt);
-        $('rfNotice').textContent = r.ok
+        const msg = r.ok
           ? `Saved /SD:/track_ble.txt (${selectedBle.size} target${selectedBle.size > 1 ? 's' : ''}) — Hunt BLE unlocked!`
           : `Save failed: ${r.message}`;
-      } catch (e) { $('rfNotice').textContent = `Save failed: ${e.message}`; }
+        $('rfNotice').textContent = msg; $('bleCellMsg').textContent = msg;
+      } catch (e) {
+        const msg = `Save failed: ${e.message}`;
+        $('rfNotice').textContent = msg; $('bleCellMsg').textContent = msg;
+      }
     });
     $('btnDlBleCell').addEventListener('click', () => {
-      if (selectedBle.size === 0) { $('rfNotice').textContent = 'Check one or more BLE devices first!'; return; }
+      if (selectedBle.size === 0) {
+        const msg = 'Check one or more BLE devices first!';
+        $('rfNotice').textContent = msg; $('bleCellMsg').textContent = msg;
+        return;
+      }
       const txt = buildCellFileText(selectedBle, $('bleCellEnv').value, $('bleCellAuto').checked, selectedBle.size > 1 ? 'BLE Cells' : 'BLE Hunt');
       downloadTextFile('track_ble.txt', txt);
     });
     $('btnClearBleCell').addEventListener('click', async () => {
       if (!client) return;
+      $('bleCellMsg').textContent = 'Clearing...';
       try {
         const r = await client.sdDeleteFile('track_ble.txt');
-        $('rfNotice').textContent = r.message || 'Cleared track_ble.txt';
-      } catch (e) { $('rfNotice').textContent = `Clear failed: ${e.message}`; }
+        const alreadyGone = !r.ok && /\(-2\)|not found/i.test(r.message || '');
+        const msg = r.ok
+          ? (r.message || 'Cleared track_ble.txt')
+          : (alreadyGone ? 'Already cleared (no track_ble.txt on SD)' : `Clear failed: ${r.message}`);
+        if (r.ok || alreadyGone) {
+          selectedBle.clear();
+          document.querySelectorAll('.ble-chk').forEach((c) => { c.checked = false; });
+          updateCellSelUi();
+        }
+        $('rfNotice').textContent = msg; $('bleCellMsg').textContent = msg;
+      } catch (e) {
+        const msg = `Clear failed: ${e.message}`;
+        $('rfNotice').textContent = msg; $('bleCellMsg').textContent = msg;
+      }
     });
 
     $('btnScanWifi').addEventListener('click', async () => {

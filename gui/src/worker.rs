@@ -587,8 +587,15 @@ fn worker_loop(
                         match c.sd_delete_file(&path) {
                             Ok(resp) => {
                                 if let Ok(mut st) = state.lock() {
+                                    let already_gone = !resp.ok
+                                        && (resp.message.contains("(-2)")
+                                            || resp.message.to_ascii_lowercase().contains("not found"));
                                     if resp.ok {
                                         st.sd_notice = Some(resp.message);
+                                        st.last_error = None;
+                                    } else if already_gone {
+                                        st.sd_notice =
+                                            Some(format!("Already cleared (no {path} on SD)"));
                                         st.last_error = None;
                                     } else {
                                         st.last_error = Some(resp.message);

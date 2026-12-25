@@ -1372,6 +1372,14 @@ SdActionResult DeleteSdFile(std::string_view rel_path) {
     std::snprintf(res.message, sizeof(res.message), "Deleted %.*s",
                   static_cast<int>(std::min<size_t>(rel_path.size(), 48)),
                   rel_path.data());
+  } else if (rc == -ENOENT && IsHuntPath(rel_path)) {
+    ReloadHuntFilesLocked(nullptr, /*apply_autostart=*/false);
+    res.ok = true;
+    std::snprintf(res.message, sizeof(res.message), "Already cleared (%.*s)",
+                  static_cast<int>(std::min<size_t>(rel_path.size(), 40)),
+                  rel_path.data());
+  } else if (rc == -ENOENT) {
+    std::snprintf(res.message, sizeof(res.message), "File not found (-2)");
   } else {
     std::snprintf(res.message, sizeof(res.message), "Delete failed (%d)", rc);
   }
