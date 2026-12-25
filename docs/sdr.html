@@ -211,6 +211,7 @@
       <a href="studio/" style="color: #4ade80;">🔌 Web Studio</a>
       <a href="math.html" style="color: #fb923c;">📐 Why Math?</a>
       <a href="symbols.html" style="color: #facc15;">🔢 Symbols → Bits</a>
+      <a href="#invisible-light" style="color: #38bdf8;">💡 Invisible Light</a>
       <a href="#sim">Live Simulator</a>
       <a href="#real-capture">Real Capture</a>
       <a href="#how-it-works">How It Works</a>
@@ -233,6 +234,80 @@
         <span class="pill yellow">Coprime Anti-Aliasing Sweep</span>
       </div>
     </div>
+
+    <!-- Section 0: The Lightbulb-on-a-Hill Mental Model -->
+    <section id="invisible-light">
+      <h2>💡 Seeing Invisible Light: The Lightbulb-on-a-Hill Mental Model</h2>
+      <p style="color: var(--muted); margin-top: 0;">
+        Radio waves aren't magic — they are the <strong>exact same thing as light</strong>, just in "colors" that human eyes weren't built to see!
+        Imagine a <strong>lightbulb blinking on a dark hill</strong>: the <strong>transmitter</strong> is the lightbulb, each <strong>radio frequency</strong> is a different <strong>color</strong>, and the <strong>receiver</strong> is your <strong>eyes</strong>.
+        The T-Dongle S3 acts like <strong>Radio Vision Goggles</strong> so you can finally see the invisible colors flashing all around you!
+      </p>
+
+      <div class="controls">
+        <button id="btnVisionToggle" class="ui-btn purple active">📡 Mode: T-Dongle Radio Vision</button>
+        <span style="font-size:0.84rem;color:var(--muted);font-weight:600;">Bulb Color (Channel):</span>
+        <button class="ui-btn hill-ch-btn" data-ch="1" data-col="#38bdf8" data-mhz="2412">Ch 1 (Blue)</button>
+        <button class="ui-btn hill-ch-btn active" data-ch="6" data-col="#4ade80" data-mhz="2437">Ch 6 (Green)</button>
+        <button class="ui-btn hill-ch-btn" data-ch="11" data-col="#fbbf24" data-mhz="2462">Ch 11 (Amber)</button>
+        <label style="font-size:0.85rem;color:var(--muted);">
+          Distance: <strong id="hillDistLbl" style="color:#f8fafc;">20 m</strong>
+          <input id="hillDist" type="range" min="5" max="80" step="5" value="20" />
+        </label>
+        <button id="btnHillWall" class="ui-btn">🧱 Wall / Fog: Off</button>
+        <button id="btnHillBle" class="ui-btn active">🪲 BLE Firefly: On</button>
+      </div>
+
+      <canvas id="hillCanvas" width="1060" height="270"></canvas>
+      <div id="hillCaption" style="font-family:ui-monospace,monospace;font-size:0.86rem;color:#cbd5e1;margin-top:8px;"></div>
+
+      <table style="margin-top:14px;">
+        <thead>
+          <tr><th>What Your Eyes Know (Light in the Dark)</th><th>What Happens in 2.4 GHz Radio</th><th>What You See on the T-Dongle S3</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>A lightbulb blinking on a hill</strong></td>
+            <td>A Wi-Fi router or Bluetooth beacon</td>
+            <td>A transmitter sending bursts of radio energy</td>
+          </tr>
+          <tr>
+            <td><strong>Different colors</strong> (blue, green, amber)</td>
+            <td><strong>Frequency / Channel</strong> (<code>2402–2481 MHz</code>)</td>
+            <td>Left-to-right position on the spectrum graph</td>
+          </tr>
+          <tr>
+            <td><strong>Brightness</strong> (close flashlight vs. far porch light)</td>
+            <td><strong>Signal strength (<code>dBm</code>)</strong></td>
+            <td>Height of the peak &amp; brightness of the waterfall</td>
+          </tr>
+          <tr>
+            <td><strong>Your eyes</strong></td>
+            <td><strong>Antenna + ESP32-S3 receiver</strong></td>
+            <td>"Radio Vision Goggles" that turn invisible waves into pictures</td>
+          </tr>
+          <tr>
+            <td><strong>Frosted glass / curtains</strong></td>
+            <td><strong>Walls, trees &amp; people</strong></td>
+            <td>Dims the signal by <code>6–15 dB</code> (still glows, just fainter!)</td>
+          </tr>
+          <tr>
+            <td><strong>Faint city skyglow at night</strong></td>
+            <td><strong>Noise floor (<code>-88 dBm</code>)</strong></td>
+            <td>The dim baseline glow even when nobody is transmitting</td>
+          </tr>
+          <tr>
+            <td><strong>Colored sunglasses / binoculars</strong></td>
+            <td><strong>Zoom &amp; Narrow RBW (<code>SDR2</code>)</strong></td>
+            <td>Blocks bright neighboring colors so you can spot a tiny dim BLE firefly</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <strong>Try switching between "Human Eyes" and "T-Dongle Radio Vision" above</strong> — then scroll down to the Live SDR Playground! Every spike on the spectrum is one of those invisible lightbulbs flashing in real time.
+      </div>
+    </section>
 
     <!-- Interactive Simulator -->
     <section id="sim">
@@ -417,6 +492,252 @@
   </div>
 
   <script>
+  // =========================================================================
+  // 0. Interactive "Lightbulb on a Hill" -> "Radio Vision Goggles" Scene
+  // =========================================================================
+  (() => {
+    const canvas = document.getElementById('hillCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    let radioVision = true;
+    let hillCh = 6, hillCol = '#4ade80', hillMhz = 2437;
+    let distM = 20;
+    let hasWall = false;
+    let hasBle = true;
+    let frame = 0;
+
+    const btnVis = document.getElementById('btnVisionToggle');
+    btnVis.addEventListener('click', () => {
+      radioVision = !radioVision;
+      btnVis.textContent = radioVision ? '📡 Mode: T-Dongle Radio Vision' : '👁️ Mode: Human Eyes (Dark!)';
+      btnVis.classList.toggle('active', radioVision);
+      btnVis.classList.toggle('purple', radioVision);
+    });
+
+    document.querySelectorAll('.hill-ch-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        hillCh = Number(btn.dataset.ch);
+        hillCol = btn.dataset.col;
+        hillMhz = Number(btn.dataset.mhz);
+        document.querySelectorAll('.hill-ch-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    const distSlider = document.getElementById('hillDist');
+    const distLbl = document.getElementById('hillDistLbl');
+    distSlider.addEventListener('input', () => {
+      distM = Number(distSlider.value);
+      distLbl.textContent = distM + ' m';
+    });
+
+    const btnWall = document.getElementById('btnHillWall');
+    btnWall.addEventListener('click', () => {
+      hasWall = !hasWall;
+      btnWall.textContent = hasWall ? '🧱 Wall / Fog: On (−12 dB)' : '🧱 Wall / Fog: Off';
+      btnWall.classList.toggle('active', hasWall);
+    });
+
+    const btnBle = document.getElementById('btnHillBle');
+    btnBle.addEventListener('click', () => {
+      hasBle = !hasBle;
+      btnBle.textContent = hasBle ? '🪲 BLE Firefly: On' : '🪲 BLE Firefly: Off';
+      btnBle.classList.toggle('active', hasBle);
+    });
+
+    // Deterministic stars
+    const stars = Array.from({ length: 42 }, (_, i) => [
+      ((i * 197 + 31) % 1020) + 20,
+      ((i * 73 + 17) % 115) + 10,
+      (i % 3 === 0) ? 1.6 : 1.0,
+    ]);
+
+    function hexToRgb(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+
+    function drawHillScene() {
+      frame++;
+      const W = canvas.width, H = canvas.height;
+      const sceneH = 212;
+      const rssiDbm = Math.round(-38 - 20 * Math.log10(distM) - (hasWall ? 12 : 0));
+      const brightness = Math.max(0.12, Math.min(1.0, (rssiDbm + 92) / 48));
+      const pulse = 0.85 + 0.15 * Math.sin(frame * 0.18);
+      const bleBlink = (frame % 26) < 7;
+
+      // Night sky background
+      const sky = ctx.createLinearGradient(0, 0, 0, sceneH);
+      sky.addColorStop(0, radioVision ? '#070b18' : '#03050a');
+      sky.addColorStop(1, radioVision ? '#101b33' : '#080c16');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, W, sceneH);
+
+      // Stars
+      ctx.fillStyle = 'rgba(226,232,240,0.45)';
+      for (const [sx, sy, sr] of stars) {
+        ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Faint city skyglow (= radio noise floor) when in Radio Vision
+      if (radioVision) {
+        const glow = ctx.createLinearGradient(0, sceneH - 60, 0, sceneH);
+        glow.addColorStop(0, 'rgba(56,189,248,0)');
+        glow.addColorStop(1, 'rgba(56,189,248,0.12)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, sceneH - 60, W, 60);
+      }
+
+      // Left hill (viewer with eyes / T-Dongle)
+      ctx.fillStyle = '#0e1726';
+      ctx.beginPath();
+      ctx.moveTo(0, sceneH);
+      ctx.quadraticCurveTo(130, 128, 290, sceneH);
+      ctx.closePath();
+      ctx.fill();
+
+      // Right hill (transmitter distance moves right as distM increases)
+      const txX = 430 + ((distM - 5) / 75) * 490;
+      const txBaseY = 148;
+      ctx.fillStyle = '#111c2e';
+      ctx.beginPath();
+      ctx.moveTo(txX - 180, sceneH);
+      ctx.quadraticCurveTo(txX, 108, txX + 180, sceneH);
+      ctx.closePath();
+      ctx.fill();
+
+      // Viewer silhouette on left hill
+      const vx = 135, vy = 158;
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath(); ctx.arc(vx, vy - 24, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(vx - 5, vy - 16, 10, 16);
+      ctx.fillStyle = radioVision ? '#38bdf8' : '#475569';
+      ctx.fillRect(vx + 6, vy - 14, 14, 5); // T-Dongle held up
+      ctx.fillStyle = '#cbd5e1'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(radioVision ? '👁️ + 📡 Radio Vision' : '👁️ Human Eyes', vx, vy + 16);
+
+      // Transmitter tower on right hill
+      ctx.strokeStyle = '#64748b'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(txX - 9, txBaseY + 12); ctx.lineTo(txX, txBaseY - 26); ctx.lineTo(txX + 9, txBaseY + 12);
+      ctx.stroke();
+
+      // Lightbulb / radio glow on hilltop
+      const bulbX = txX, bulbY = txBaseY - 30;
+      const [cr, cg, cb] = hexToRgb(hillCol);
+      if (radioVision) {
+        const rad = (52 + brightness * 95) * pulse;
+        const g = ctx.createRadialGradient(bulbX, bulbY, 3, bulbX, bulbY, rad);
+        g.addColorStop(0, `rgba(${cr},${cg},${cb},${(0.95 * brightness).toFixed(2)})`);
+        g.addColorStop(0.38, `rgba(${cr},${cg},${cb},${(0.38 * brightness).toFixed(2)})`);
+        g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(bulbX, bulbY, rad, 0, Math.PI * 2); ctx.fill();
+
+        // Expanding wave rings
+        for (let k = 0; k < 3; k++) {
+          const rr = ((frame * 2.2 + k * 42) % 126) + 12;
+          const alpha = Math.max(0, (1 - rr / 138) * 0.55 * brightness);
+          ctx.strokeStyle = `rgba(${cr},${cg},${cb},${alpha.toFixed(2)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(bulbX, bulbY, rr, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(bulbX, bulbY, 5.5, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // Unlit dark bulb silhouette in Human Eyes mode
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath(); ctx.arc(bulbX, bulbY, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('Total darkness! Human eyes cannot see 2.4 GHz radio colors.', W / 2, 56);
+      }
+
+      // Optional BLE Firefly tucked nearby
+      if (hasBle) {
+        const bx = Math.max(260, txX - 95), by = 136 + Math.sin(frame * 0.08) * 5;
+        if (radioVision && bleBlink) {
+          const bg = ctx.createRadialGradient(bx, by, 1, bx, by, 28);
+          bg.addColorStop(0, 'rgba(232,121,249,0.95)');
+          bg.addColorStop(1, 'rgba(232,121,249,0)');
+          ctx.fillStyle = bg;
+          ctx.beginPath(); ctx.arc(bx, by, 28, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fdf4ff';
+          ctx.beginPath(); ctx.arc(bx, by, 3, 0, Math.PI * 2); ctx.fill();
+        }
+        if (radioVision) {
+          ctx.fillStyle = '#e879f9'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+          ctx.fillText('BLE Firefly (Ch 38)', bx, by + 22);
+        }
+      }
+
+      // Optional Frosted-Glass Wall / Fog between hills
+      if (hasWall) {
+        const wx = 305;
+        ctx.fillStyle = 'rgba(148,163,184,0.22)';
+        ctx.fillRect(wx, 68, 22, sceneH - 68);
+        ctx.strokeStyle = 'rgba(203,213,225,0.55)'; ctx.lineWidth = 1.5;
+        ctx.strokeRect(wx, 68, 22, sceneH - 68);
+        ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
+        ctx.fillText('WALL (−12 dB)', wx + 11, 60);
+      }
+
+      // Label on hilltop
+      ctx.fillStyle = radioVision ? hillCol : '#64748b';
+      ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center';
+      ctx.fillText(`Wi-Fi Ch ${hillCh} (${hillMhz} MHz)`, txX, txBaseY + 30);
+
+      // Bottom strip: Mini "Invisible Color Bar" connecting to the SDR spectrum
+      ctx.fillStyle = '#060a14';
+      ctx.fillRect(0, sceneH, W, H - sceneH);
+      ctx.strokeStyle = '#283650'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, sceneH); ctx.lineTo(W, sceneH); ctx.stroke();
+
+      const stripL = 90, stripR = W - 26, stripW = stripR - stripL;
+      const xOfMhz = (f) => stripL + ((f - 2400) / 84) * stripW;
+      ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'left';
+      ctx.fillText('SDR VIEW:', 14, sceneH + 34);
+
+      // Baseline noise floor
+      ctx.strokeStyle = radioVision ? '#334155' : '#1e293b'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(stripL, H - 14); ctx.lineTo(stripR, H - 14); ctx.stroke();
+
+      if (radioVision) {
+        // Draw colored Wi-Fi hump at hillMhz
+        const cx = xOfMhz(hillMhz);
+        const bw = (20 / 84) * stripW;
+        const amp = 10 + brightness * 32 * pulse;
+        ctx.fillStyle = `rgba(${cr},${cg},${cb},0.35)`;
+        ctx.strokeStyle = hillCol; ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - bw / 2, H - 14);
+        ctx.quadraticCurveTo(cx, H - 14 - amp * 1.4, cx + bw / 2, H - 14);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        // Draw BLE firefly spike at 2426 MHz
+        if (hasBle && bleBlink) {
+          const bx = xOfMhz(2426);
+          ctx.strokeStyle = '#e879f9'; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.moveTo(bx, H - 14); ctx.lineTo(bx, H - 40); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#64748b'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+      [2412, 2426, 2437, 2462].forEach((f, idx) => {
+        const lbls = ['Ch 1 (Blue)', 'BLE 38', 'Ch 6 (Green)', 'Ch 11 (Amber)'];
+        ctx.fillText(lbls[idx], xOfMhz(f), H - 3);
+      });
+
+      const cap = document.getElementById('hillCaption');
+      if (cap) {
+        cap.innerHTML = radioVision
+          ? `📡 <strong>Radio Vision ON:</strong> Seeing a <span style="color:${hillCol};font-weight:700;">Ch ${hillCh} (${hillMhz} MHz)</span> lightbulb ${distM} m away${hasWall ? ' behind a wall' : ''} → brightness ≈ <strong>${rssiDbm} dBm</strong>${hasBle ? ' + blinking <span style="color:#e879f9;">BLE Ch 38 firefly</span>' : ''}!`
+          : `👁️ <strong>Human Eyes:</strong> The bulb IS still flashing at ${hillMhz} MHz (${rssiDbm} dBm), your eyes just can't see that color — click <strong>Mode: Human Eyes</strong> to put on your T-Dongle Radio Vision Goggles!`;
+      }
+      requestAnimationFrame(drawHillScene);
+    }
+    requestAnimationFrame(drawHillScene);
+  })();
+
   (() => {
     const specCanvas = document.getElementById('specCanvas');
     const wfCanvas = document.getElementById('wfCanvas');
