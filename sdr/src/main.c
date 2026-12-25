@@ -6,12 +6,12 @@
  * T-Dongle S3 RF Lab via MCUboot A/B slots (/SD:/apps/rflab.bin <-> sdr.bin).
  *
  * High-resolution narrowband sweep engine ("SDR2"):
- *   - 320 sub-MHz bins via phy_set_freq(freq_mhz, offset_khz) fractional PLL
+ *   - 160 sub-MHz bins via phy_set_freq(freq_mhz, offset_khz) fractional PLL
  *   - Selectable analog baseband LPF bandwidth via phy_rx_band_set (Narrow/Med/Wide)
  *   - 0.25 dB quarter-dB power resolution (zero 1 dB noise-floor stair-stepping)
- *   - Coprime-stride anti-aliasing sweep (gcd(109, 320) == 1)
+ *   - Per-sweep Fisher-Yates randomized anti-aliasing sweep (hardware RNG seeded)
  *   - Dynamic span/center tuning (80 MHz / 40 MHz / 20 MHz / 5 MHz)
- *   - Backward-compatible "SDR1" (96 B) + high-res "SDR2" (346 B) binary frames
+ *   - Backward-compatible "SDR1" (96 B) + high-res "SDR2" (186 B) binary frames
  */
 
 #include <stdint.h>
@@ -30,6 +30,7 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
 #include <zephyr/storage/disk_access.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/reboot.h>
@@ -487,7 +488,7 @@ static uint8_t measure_iq_power_qdb(uint32_t freq_khz)
     uint16_t mhz = (uint16_t)(freq_khz / 1000u);
     int16_t off_khz = (int16_t)(freq_khz % 1000u);
     phy_set_freq(mhz, off_khz);
-    k_busy_wait(45);
+    k_busy_wait(75);
 
     /* 3x back-to-back 256-sample peak-detect bursts keep ~9-10 FPS across 160 bins
      * while catching intermittent Wi-Fi beacons & BLE advertising bursts. */
@@ -538,11 +539,34 @@ static uint8_t estimate_floor_qdb(void)
 
 static void sweep_24ghz_phy(void)
 {
-    /* Coprime-stride order (gcd(53, 160) == 1) with per-sweep phase shift prevents
-     * periodic 102.4 ms Wi-Fi beacons from aliasing into diagonal stripes. */
-    static int sweep_phase = 0;
+    /* Per-sweep Fisher-Yates shuffle seeded from ESP32-S3 hardware RNG breaks all
+     * phase coherence with periodic transmitters (102.4 ms Wi-Fi beacons, BLE
+     * advertising, 60 Hz sources) so they never alias into diagonal stripes. */
+    static uint8_t order[NUM_BINS];
+    static bool order_init;
+    if (!order_init) {
+        for (int k = 0; k < NUM_BINS; k++) {
+            order[k] = (uint8_t)k;
+        }
+        order_init = true;
+    }
+
+    uint32_t rng = sys_rand32_get() ^ (uint32_t)k_cycle_get_32() ^ 0x9e3779b9u;
+    if (rng == 0u) {
+        rng = 0x13579bdfu;
+    }
+    for (int k = NUM_BINS - 1; k > 0; k--) {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        int j = (int)(rng % (uint32_t)(k + 1));
+        uint8_t tmp = order[k];
+        order[k] = order[j];
+        order[j] = tmp;
+    }
+
     for (int step = 0; step < NUM_BINS; step++) {
-        int i = (step * 53 + sweep_phase) % NUM_BINS;
+        int i = order[step];
         uint32_t freq_khz = g_start_khz + (uint32_t)i * g_step_khz;
         uint8_t qdb = measure_iq_power_qdb(freq_khz);
 
@@ -555,7 +579,6 @@ static void sweep_24ghz_phy(void)
             peak_qdb[i] = 0u;
         }
     }
-    sweep_phase = (sweep_phase + 37) % NUM_BINS;
 
     /* Direct 1:1 mapping of 160 bins -> 160 crisp 1-px LCD waterfall columns. */
     memcpy(wf_ring[wf_head], cur_qdb, LCD_W);
