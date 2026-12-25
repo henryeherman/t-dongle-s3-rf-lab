@@ -7,7 +7,6 @@ use eframe::egui::{
     Stroke, Vec2,
 };
 
-use crate::sdr_view::SDR_NUM_BINS;
 
 #[derive(Clone, Debug)]
 pub enum HighlightTarget {
@@ -62,7 +61,8 @@ pub struct UiRegions {
     pub named: HashMap<&'static str, Rect>,
     pub sdr_spec_plot: Option<Rect>,
     pub sdr_wf_plot: Option<Rect>,
-    pub sdr_start_mhz: u16,
+    pub sdr_start_mhz: f32,
+    pub sdr_span_mhz: f32,
 }
 
 impl Default for UiRegions {
@@ -72,7 +72,8 @@ impl Default for UiRegions {
             named: HashMap::new(),
             sdr_spec_plot: None,
             sdr_wf_plot: None,
-            sdr_start_mhz: 2402,
+            sdr_start_mhz: 2402.0,
+            sdr_span_mhz: 79.5,
         }
     }
 }
@@ -109,12 +110,16 @@ impl UiRegions {
                 vec![Rect::from_min_max(min, max)]
             }
             HighlightTarget::SdrFreqBand { start_mhz, end_mhz } => {
-                let base = if self.sdr_start_mhz == 0 {
+                let base = if self.sdr_start_mhz <= 0.0 {
                     2402.0_f32
                 } else {
-                    self.sdr_start_mhz as f32
+                    self.sdr_start_mhz
                 };
-                let span = (SDR_NUM_BINS as f32 - 1.0).max(1.0);
+                let span = if self.sdr_span_mhz > 0.0 {
+                    self.sdr_span_mhz
+                } else {
+                    79.5_f32
+                };
                 let f0 = ((*start_mhz - base) / span).clamp(0.0, 1.0);
                 let f1 = ((*end_mhz - base) / span).clamp(0.0, 1.0);
                 let (lo, hi) = if f0 <= f1 { (f0, f1) } else { (f1, f0) };

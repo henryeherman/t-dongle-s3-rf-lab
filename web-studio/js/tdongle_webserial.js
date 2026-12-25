@@ -520,14 +520,15 @@ export class TDongleWebSerial {
     // 1. Probe SDR Mode first (harmless 'qp' ping — ignored by RF Lab HDLC)
     this.probingSdr = true;
     await this.writeRaw(textEnc.encode("qp"));
-    const isSdr = await this._waitForSdrPing(350);
+    const sdrVer = await this._waitForSdrPing(350);
     this.probingSdr = false;
 
-    if (isSdr) {
+    if (sdrVer > 0) {
       this.mode = "sdr";
       this.sdrBuf = [];
-      await this.writeRaw(textEnc.encode("b"));
-      return { mode: "sdr" };
+      // Request high-res SDR2 (160-bin 0.25 dB) if supported, else legacy SDR1.
+      await this.writeRaw(textEnc.encode(sdrVer >= 2 ? "B" : "b"));
+      return { mode: "sdr", version: sdrVer };
     }
 
     // 2. Otherwise verify RF Lab Mode (Pigweed HDLC RPC)
@@ -540,10 +541,11 @@ export class TDongleWebSerial {
     const deadline = performance.now() + ms;
     while (performance.now() < deadline) {
       const txt = textDec.decode(new Uint8Array(this.rawProbeBuf));
-      if (txt.includes("T-DONGLE-SDR") || txt.includes("SDR1")) return true;
+      if (txt.includes("T-DONGLE-SDR2") || txt.includes("SDR2")) return 2;
+      if (txt.includes("T-DONGLE-SDR") || txt.includes("SDR1")) return 1;
       await new Promise((r) => setTimeout(r, 30));
     }
-    return false;
+    return 0;
   }
 
   async disconnect() {
@@ -607,13 +609,14 @@ export class TDongleWebSerial {
 
   _consumeSdrBytes(chunk) {
     for (let i = 0; i < chunk.length; i++) this.sdrBuf.push(chunk[i]);
-    while (this.sdrBuf.length >= 96) {
-      // Sync to "SDR1"
+    while (this.sdrBuf.length >= 26) {
+      // Sync to either "SDR2" (high-res) or "SDR1" (legacy 80-bin)
       let idx = -1;
+      let ver = 0;
       for (let i = 0; i <= this.sdrBuf.length - 4; i++) {
-        if (this.sdrBuf[i] === 0x53 && this.sdrBuf[i + 1] === 0x44 && this.sdrBuf[i + 2] === 0x52 && this.sdrBuf[i + 3] === 0x31) {
-          idx = i;
-          break;
+        if (this.sdrBuf[i] === 0x53 && this.sdrBuf[i + 1] === 0x44 && this.sdrBuf[i + 2] === 0x52) {
+          if (this.sdrBuf[i + 3] === 0x32) { idx = i; ver = 2; break; }
+          if (this.sdrBuf[i + 3] === 0x31) { idx = i; ver = 1; break; }
         }
       }
       if (idx < 0) {
@@ -621,30 +624,68 @@ export class TDongleWebSerial {
         break;
       }
       if (idx > 0) this.sdrBuf.splice(0, idx);
-      if (this.sdrBuf.length < 96) break;
 
-      const pkt = new Uint8Array(this.sdrBuf.slice(0, 96));
-      const crcWant = pkt[94] | (pkt[95] << 8);
-      if (crc16Ccitt(pkt, 94) !== crcWant) {
-        this.sdrBuf.splice(0, 1);
-        continue;
-      }
-      this.sdrBuf.splice(0, 96);
+      if (ver === 2) {
+        if (this.sdrBuf.length < 26) break;
+        const numBins = this.sdrBuf[12] | (this.sdrBuf[13] << 8);
+        if (numBins === 0 || numBins > 1024) {
+          this.sdrBuf.splice(0, 1);
+          continue;
+        }
+        const pktLen = 24 + numBins + 2;
+        if (this.sdrBuf.length < pktLen) break;
+        const pkt = new Uint8Array(this.sdrBuf.slice(0, pktLen));
+        const crcWant = pkt[24 + numBins] | (pkt[24 + numBins + 1] << 8);
+        if (crc16Ccitt(pkt, 24 + numBins) !== crcWant) {
+          this.sdrBuf.splice(0, 1);
+          continue;
+        }
+        this.sdrBuf.splice(0, pktLen);
 
-      const startMhz = pkt[4] | (pkt[5] << 8);
-      const numBins = pkt[6];
-      const rxGain = pkt[7];
-      const seq = (pkt[8] | (pkt[9] << 8) | (pkt[10] << 16) | (pkt[11] << 24)) >>> 0;
-      const bins = new Int8Array(80);
-      for (let i = 0; i < Math.min(80, numBins); i++) {
-        const u = pkt[12 + i];
-        bins[i] = u >= 128 ? u - 256 : u;
+        const dv = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
+        const startKhz = dv.getUint32(4, true);
+        const stepKhz = dv.getUint32(8, true);
+        const rxGain = pkt[14];
+        const flags = pkt[15];
+        const lcdMode = flags & 0x03;
+        const rbwMode = (flags >> 2) & 0x03;
+        const seq = dv.getUint32(16, true);
+        const floorDbm = dv.getInt16(20, true) / 4.0;
+        const peakDbm = dv.getInt16(22, true) / 4.0;
+        const bins = new Float32Array(numBins);
+        for (let i = 0; i < numBins; i++) bins[i] = -100.0 + pkt[24 + i] * 0.25;
+        this.onSdrFrame({
+          version: 2, startKhz, stepKhz, startMhz: startKhz / 1000.0, numBins,
+          rxGain, lcdMode, rbwMode, seq, floorDbm, peakDbm, bins,
+        });
+      } else {
+        if (this.sdrBuf.length < 96) break;
+        const pkt = new Uint8Array(this.sdrBuf.slice(0, 96));
+        const crcWant = pkt[94] | (pkt[95] << 8);
+        if (crc16Ccitt(pkt, 94) !== crcWant) {
+          this.sdrBuf.splice(0, 1);
+          continue;
+        }
+        this.sdrBuf.splice(0, 96);
+
+        const startMhz = pkt[4] | (pkt[5] << 8);
+        const numBins = Math.min(80, pkt[6] || 80);
+        const rxGain = pkt[7];
+        const seq = (pkt[8] | (pkt[9] << 8) | (pkt[10] << 16) | (pkt[11] << 24)) >>> 0;
+        const bins = new Float32Array(numBins);
+        for (let i = 0; i < numBins; i++) {
+          const u = pkt[12 + i];
+          bins[i] = u >= 128 ? u - 256 : u;
+        }
+        const lcdMode = pkt[92];
+        const peakDbm = pkt[93] >= 128 ? pkt[93] - 256 : pkt[93];
+        this.onSdrFrame({
+          version: 1, startKhz: startMhz * 1000, stepKhz: 1000, startMhz, numBins,
+          rxGain, lcdMode, rbwMode: 2, seq, floorDbm: -92, peakDbm, bins,
+        });
       }
-      const lcdMode = pkt[92];
-      const peakDbm = pkt[93] >= 128 ? pkt[93] - 256 : pkt[93];
-      this.onSdrFrame({ startMhz, rxGain, seq, bins, lcdMode, peakDbm });
     }
-    if (this.sdrBuf.length > 4096) this.sdrBuf.length = 0;
+    if (this.sdrBuf.length > 8192) this.sdrBuf.length = 0;
   }
 
   _handleHdlcFrame(addr, payload) {
@@ -727,6 +768,12 @@ export class TDongleWebSerial {
 
   // --- SDR Mode Controls ---
   async sdrCommand(ch) { await this.writeRaw(textEnc.encode(ch)); }
+  async sdrTune(startKhz, stepKhz) {
+    await this.writeRaw(textEnc.encode(`T${Math.round(startKhz)},${Math.round(stepKhz)}\n`));
+  }
+  async sdrSetRbw(mode) {
+    await this.writeRaw(textEnc.encode(`W${Math.max(0, Math.min(2, mode | 0))}`));
+  }
   async exitSdrMode() {
     await this.writeRaw(textEnc.encode("q"));
     await new Promise((r) => setTimeout(r, 120));

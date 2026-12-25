@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, list_candidate_ports, RpcClient, DEFAULT_BAUD};
-use crate::sdr_view::{SdrState, MAX_SDR_WF_ROWS, SDR_NUM_BINS};
+use crate::sdr_view::{SdrState, MAX_SDR_WF_ROWS};
 use crate::tutor_overlay::TutorOverlayState;
 
 pub const MAX_WATERFALL_ROWS: usize = 120;
@@ -125,6 +125,8 @@ pub enum UiCommand {
     SdrCycleLcdMode,
     SdrResetPeaks,
     SdrSetPaused(bool),
+    SdrTune { start_khz: u32, step_khz: u32 },
+    SdrSetRbw(u8),
     ApplySdUpdate(String),
     OtaStreamFile(String),
     RebootToBootloader,
@@ -721,7 +723,23 @@ fn worker_loop(
                         let _ = s.port.write_all(b"c");
                     }
                     if let Ok(mut st) = state.lock() {
-                        st.sdr.peak_bins = [-100.0; SDR_NUM_BINS];
+                        for p in &mut st.sdr.peak_bins {
+                            *p = -100.0;
+                        }
+                    }
+                }
+                UiCommand::SdrTune { start_khz, step_khz } => {
+                    if let Some(s) = sdr_session.as_mut() {
+                        let cmd = format!("T{start_khz},{step_khz}\n");
+                        let _ = s.port.write_all(cmd.as_bytes());
+                        let _ = s.port.flush();
+                    }
+                }
+                UiCommand::SdrSetRbw(mode) => {
+                    if let Some(s) = sdr_session.as_mut() {
+                        let cmd = format!("W{}", mode.min(2));
+                        let _ = s.port.write_all(cmd.as_bytes());
+                        let _ = s.port.flush();
                     }
                 }
                 UiCommand::SdrSetPaused(paused) => {
@@ -1068,7 +1086,7 @@ fn crc16_ccitt(data: &[u8]) -> u16 {
 
 impl SdrSession {
     fn poll_frames(&mut self, state: &Arc<Mutex<SharedState>>) -> bool {
-        let mut tmp = [0u8; 512];
+        let mut tmp = [0u8; 1024];
         match self.port.read(&mut tmp) {
             Ok(n) if n > 0 => self.buf.extend_from_slice(&tmp[..n]),
             Ok(_) => {}
@@ -1076,40 +1094,102 @@ impl SdrSession {
             Err(_) => return false,
         }
 
-        const FRAME_LEN: usize = 96;
         let mut parsed_any = false;
-        while self.buf.len() >= FRAME_LEN {
-            // Sync to "SDR1" magic header.
-            if &self.buf[0..4] != b"SDR1" {
-                if let Some(pos) = self.buf.windows(4).position(|w| w == b"SDR1") {
-                    self.buf.drain(..pos);
+        while self.buf.len() >= 26 {
+            // Sync to "SDR2" (high-res) or "SDR1" (legacy 80-bin).
+            let mut found = None;
+            for i in 0..=self.buf.len().saturating_sub(4) {
+                if &self.buf[i..i + 3] == b"SDR" {
+                    if self.buf[i + 3] == b'2' {
+                        found = Some((i, 2u8));
+                        break;
+                    } else if self.buf[i + 3] == b'1' {
+                        found = Some((i, 1u8));
+                        break;
+                    }
+                }
+            }
+            let Some((pos, ver)) = found else {
+                let keep = self.buf.len().saturating_sub(3);
+                self.buf.drain(..keep);
+                break;
+            };
+            if pos > 0 {
+                self.buf.drain(..pos);
+            }
+
+            let (start_khz, step_khz, rx_gain, lcd_mode, rbw_mode, seq, floor_f32, bins) =
+                if ver == 2 {
+                    if self.buf.len() < 26 {
+                        break;
+                    }
+                    let num_bins = u16::from_le_bytes([self.buf[12], self.buf[13]]) as usize;
+                    if num_bins == 0 || num_bins > 1024 {
+                        self.buf.drain(..1);
+                        continue;
+                    }
+                    let pkt_len = 24 + num_bins + 2;
+                    if self.buf.len() < pkt_len {
+                        break;
+                    }
+                    let crc_want =
+                        u16::from_le_bytes([self.buf[24 + num_bins], self.buf[24 + num_bins + 1]]);
+                    if crc16_ccitt(&self.buf[..24 + num_bins]) != crc_want {
+                        self.buf.drain(..1);
+                        continue;
+                    }
+                    let start_khz =
+                        u32::from_le_bytes([self.buf[4], self.buf[5], self.buf[6], self.buf[7]]);
+                    let step_khz =
+                        u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]]);
+                    let rx_gain = self.buf[14];
+                    let flags = self.buf[15];
+                    let lcd_mode = flags & 0x03;
+                    let rbw_mode = (flags >> 2) & 0x03;
+                    let seq =
+                        u32::from_le_bytes([self.buf[16], self.buf[17], self.buf[18], self.buf[19]]);
+                    let floor_qdb = i16::from_le_bytes([self.buf[20], self.buf[21]]);
+                    let mut bins = Vec::with_capacity(num_bins);
+                    for i in 0..num_bins {
+                        bins.push(-100.0 + self.buf[24 + i] as f32 * 0.25);
+                    }
+                    self.buf.drain(..pkt_len);
+                    (
+                        start_khz,
+                        step_khz,
+                        rx_gain,
+                        lcd_mode,
+                        rbw_mode,
+                        seq,
+                        floor_qdb as f32 / 4.0,
+                        bins,
+                    )
                 } else {
-                    let keep = self.buf.len().saturating_sub(3);
-                    self.buf.drain(..keep);
-                    break;
-                }
-                if self.buf.len() < FRAME_LEN {
-                    break;
-                }
-            }
-
-            let crc_want = u16::from_le_bytes([self.buf[94], self.buf[95]]);
-            let crc_got = crc16_ccitt(&self.buf[..94]);
-            if crc_got != crc_want {
-                self.buf.drain(..1);
-                continue;
-            }
-
-            let start_mhz = u16::from_le_bytes([self.buf[4], self.buf[5]]);
-            let num_bins = self.buf[6] as usize;
-            let rx_gain = self.buf[7];
-            let seq = u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]]);
-            let lcd_mode = self.buf[92];
-            let mut bins = [-100i8; SDR_NUM_BINS];
-            for (i, slot) in bins.iter_mut().enumerate().take(num_bins.min(SDR_NUM_BINS)) {
-                *slot = self.buf[12 + i] as i8;
-            }
-            self.buf.drain(..FRAME_LEN);
+                    const FRAME_LEN: usize = 96;
+                    if self.buf.len() < FRAME_LEN {
+                        break;
+                    }
+                    let crc_want = u16::from_le_bytes([self.buf[94], self.buf[95]]);
+                    if crc16_ccitt(&self.buf[..94]) != crc_want {
+                        self.buf.drain(..1);
+                        continue;
+                    }
+                    let start_mhz = u16::from_le_bytes([self.buf[4], self.buf[5]]) as u32;
+                    let num_bins = (self.buf[6] as usize).clamp(1, 80);
+                    let rx_gain = self.buf[7];
+                    let seq =
+                        u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]]);
+                    let lcd_mode = self.buf[92];
+                    let mut bins = Vec::with_capacity(num_bins);
+                    for i in 0..num_bins {
+                        bins.push((self.buf[12 + i] as i8) as f32);
+                    }
+                    self.buf.drain(..FRAME_LEN);
+                    let mut sorted = bins.clone();
+                    sorted.sort_by(|a, b| a.total_cmp(b));
+                    let fl = sorted[num_bins / 4];
+                    (start_mhz * 1000, 1000, rx_gain, lcd_mode, 2, seq, fl, bins)
+                };
 
             self.fps_frames += 1;
             let elapsed = self.fps_window_start.elapsed().as_secs_f32();
@@ -1121,14 +1201,13 @@ impl SdrSession {
             }
 
             let mut peak_idx = 0usize;
-            let mut sorted = bins;
             for (i, &v) in bins.iter().enumerate() {
                 if v > bins[peak_idx] {
                     peak_idx = i;
                 }
             }
-            sorted.sort_unstable();
-            let floor_dbm = sorted[SDR_NUM_BINS / 4];
+            let peak_freq_f32 = (start_khz as f32 + peak_idx as f32 * step_khz as f32) / 1000.0;
+            let peak_dbm_f32 = bins[peak_idx];
 
             if let Ok(mut st) = state.lock() {
                 if let Some(fps) = new_fps {
@@ -1136,20 +1215,34 @@ impl SdrSession {
                 }
                 st.sdr.rx_gain = rx_gain;
                 st.sdr.lcd_mode = lcd_mode;
+                st.sdr.rbw_mode = rbw_mode;
                 st.sdr.seq = seq;
                 if !st.sdr.paused {
-                    st.sdr.start_mhz = start_mhz;
-                    st.sdr.bins = bins;
-                    for i in 0..SDR_NUM_BINS {
-                        let v = bins[i] as f32;
-                        st.sdr.avg_bins[i] = st.sdr.avg_bins[i] * 0.85 + v * 0.15;
-                        if v > st.sdr.peak_bins[i] {
-                            st.sdr.peak_bins[i] = v;
+                    let geometry_changed = st.sdr.bins.len() != bins.len()
+                        || st.sdr.start_khz != start_khz
+                        || st.sdr.step_khz != step_khz;
+                    if geometry_changed {
+                        st.sdr.start_khz = start_khz;
+                        st.sdr.step_khz = step_khz;
+                        st.sdr.start_mhz = (start_khz / 1000) as u16;
+                        st.sdr.avg_bins = bins.clone();
+                        st.sdr.peak_bins = bins.clone();
+                        st.sdr.waterfall.clear();
+                    } else {
+                        for (i, &v) in bins.iter().enumerate() {
+                            st.sdr.avg_bins[i] = st.sdr.avg_bins[i] * 0.85 + v * 0.15;
+                            if v > st.sdr.peak_bins[i] {
+                                st.sdr.peak_bins[i] = v;
+                            }
                         }
                     }
-                    st.sdr.peak_freq_mhz = start_mhz + peak_idx as u16;
-                    st.sdr.peak_dbm = bins[peak_idx];
-                    st.sdr.floor_dbm = floor_dbm;
+                    st.sdr.bins = bins.clone();
+                    st.sdr.peak_freq_f32 = peak_freq_f32;
+                    st.sdr.peak_freq_mhz = peak_freq_f32.round() as u16;
+                    st.sdr.peak_dbm_f32 = peak_dbm_f32;
+                    st.sdr.peak_dbm = peak_dbm_f32.round() as i8;
+                    st.sdr.floor_dbm_f32 = floor_f32;
+                    st.sdr.floor_dbm = floor_f32.round() as i8;
                     st.sdr.waterfall.push_front(bins);
                     while st.sdr.waterfall.len() > MAX_SDR_WF_ROWS {
                         st.sdr.waterfall.pop_back();
@@ -1159,7 +1252,7 @@ impl SdrSession {
             }
             parsed_any = true;
         }
-        if !parsed_any && self.buf.len() > 2048 {
+        if !parsed_any && self.buf.len() > 8192 {
             self.buf.clear();
         }
         true
@@ -1184,15 +1277,21 @@ fn try_connect_sdr(
     let deadline = Instant::now() + Duration::from_millis(250);
     let mut probe_buf = Vec::new();
     let mut tmp = [0u8; 256];
-    let mut detected = false;
+    let mut sdr_ver = 0u8;
     while Instant::now() < deadline {
         match port.read(&mut tmp) {
             Ok(n) if n > 0 => {
                 probe_buf.extend_from_slice(&tmp[..n]);
+                if probe_buf.windows(13).any(|w| w == b"T-DONGLE-SDR2")
+                    || probe_buf.windows(4).any(|w| w == b"SDR2")
+                {
+                    sdr_ver = 2;
+                    break;
+                }
                 if probe_buf.windows(12).any(|w| w == b"T-DONGLE-SDR")
                     || probe_buf.windows(4).any(|w| w == b"SDR1")
                 {
-                    detected = true;
+                    sdr_ver = 1;
                     break;
                 }
             }
@@ -1200,13 +1299,13 @@ fn try_connect_sdr(
         }
     }
 
-    if !detected {
+    if sdr_ver == 0 {
         let _ = port.clear(serialport::ClearBuffer::Output);
         return false;
     }
 
-    // Start high-speed binary spectrum stream!
-    let _ = port.write_all(b"b");
+    // Start high-res SDR2 (160-bin 0.25 dB) if supported, else legacy SDR1.
+    let _ = port.write_all(if sdr_ver >= 2 { b"B" } else { b"b" });
     let _ = port.flush();
     let _ = port.set_timeout(Duration::from_millis(25));
 

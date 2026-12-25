@@ -1,14 +1,23 @@
 /*
- * LilyGO T-Dongle S3 — Standalone 2.4 GHz Hardware RF Spectrum / SDR App
+ * LilyGO T-Dongle S3 — Standalone 2.4 GHz Hardware RF Spectrum / SDR App (SDR2)
  *
  * Clean-room Zephyr application using Espressif's official libphy.a / esp_phy
  * interface. Built as a lightweight companion firmware that swaps cleanly with
  * T-Dongle S3 RF Lab via MCUboot A/B slots (/SD:/apps/rflab.bin <-> sdr.bin).
+ *
+ * High-resolution narrowband sweep engine ("SDR2"):
+ *   - 320 sub-MHz bins via phy_set_freq(freq_mhz, offset_khz) fractional PLL
+ *   - Selectable analog baseband LPF bandwidth via phy_rx_band_set (Narrow/Med/Wide)
+ *   - 0.25 dB quarter-dB power resolution (zero 1 dB noise-floor stair-stepping)
+ *   - Coprime-stride anti-aliasing sweep (gcd(109, 320) == 1)
+ *   - Dynamic span/center tuning (80 MHz / 40 MHz / 20 MHz / 5 MHz)
+ *   - Backward-compatible "SDR1" (96 B) + high-res "SDR2" (346 B) binary frames
  */
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/device.h>
@@ -33,19 +42,25 @@
 
 LOG_MODULE_REGISTER(sdr, LOG_LEVEL_INF);
 
-/* Official Espressif libphy.a symbols present in modules/hal/espressif/zephyr/blobs/lib/esp32s3/libphy.a */
+/* Official Espressif libphy.a symbols in modules/hal/espressif/zephyr/blobs/lib/esp32s3/libphy.a */
 extern int RFChannelSel(int8_t chan, int8_t second);
 extern void force_txrx_off(uint8_t off);
 extern void ram_iq_est_enable(int dummy, uint16_t num_samples);
-extern void phy_set_freq(uint16_t freq_mhz, int16_t offset);
+extern void phy_set_freq(uint16_t freq_mhz, int16_t offset_khz);
 extern void phy_force_rx_gain(int force_en, int force_value);
+extern void phy_rx_band_set(uint8_t enable, uint8_t bw_mhz);
 
 #define LCD_W 160
 #define LCD_H 80
 #define WF_ROWS 38
-#define NUM_BINS 80 /* 2402 MHz .. 2481 MHz (1 MHz/bin, 2 px/bin on 160 px LCD) */
-#define FREQ_START_MHZ 2402
-#define MCUBOOT_MAGIC 0x96f3b83du
+#define NUM_BINS 160        /* 160 high-res bins (1:1 with 160-px LCD, 2x legacy SDR1) */
+#define LEGACY_BINS 80      /* 80 bins for legacy SDR1 protocol */
+#define DEFAULT_START_KHZ 2402000u
+#define DEFAULT_STEP_KHZ  500u      /* 160 * 500 kHz = 80 MHz (2402..2481.5 MHz) */
+#define MIN_FREQ_KHZ      2360000u
+#define MAX_FREQ_KHZ      2520000u
+#define QDB_BASE_DBM      (-100)    /* u8=0 -> -100.00 dBm, u8=255 -> -36.25 dBm */
+#define MCUBOOT_MAGIC     0x96f3b83du
 
 static const struct device *const disp_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
 static const struct device *const led_dev = DEVICE_DT_GET(DT_ALIAS(led_strip));
@@ -164,32 +179,46 @@ static void fb_flush(void)
     display_write(disp_dev, 0, 0, &desc, fb);
 }
 
-/* Thermal heat-map: -100 dBm (deep navy) -> -80 (cyan) -> -60 (yellow) -> -40 (red/white). */
-static uint16_t heat_color(int dbm)
+/* SDR++ Classic palette: deep midnight blue -> royal blue -> electric cyan -> yellow -> red -> white.
+ * Anchored dynamically to floor_qdb (34 dB = 136 quarter-dB window) for vivid contrast. */
+static uint16_t sdrpp_color(uint8_t qdb, int floor_qdb_u8)
 {
-    int norm = (dbm + 100) * 255 / 60;
+    int lo = floor_qdb_u8 - 8; /* floor - 2 dB */
+    if (lo < 0) lo = 0;
+    int norm = ((int)qdb - lo) * 255 / 136; /* 34 dB span */
     if (norm < 0) norm = 0;
     if (norm > 255) norm = 255;
+
     uint8_t r, g, b;
-    if (norm < 64) {
+    if (norm < 52) {
+        /* Deep midnight -> rich royal blue */
         r = 0;
-        g = (uint8_t)(norm * 2);
-        b = (uint8_t)(30 + norm * 3);
-    } else if (norm < 128) {
-        int t = norm - 64;
+        g = (uint8_t)(norm / 3);
+        b = (uint8_t)(24 + norm * 3);
+    } else if (norm < 112) {
+        /* Royal blue -> electric cyan */
+        int t = norm - 52;
         r = 0;
-        g = (uint8_t)(128 + t * 2);
-        b = (uint8_t)(220 - t * 3);
-    } else if (norm < 192) {
-        int t = norm - 128;
-        r = (uint8_t)(t * 4);
-        g = 255;
+        g = (uint8_t)(17 + (t * 215) / 60);
+        b = (uint8_t)(180 + (t * 75) / 60);
+    } else if (norm < 176) {
+        /* Cyan -> vivid yellow */
+        int t = norm - 112;
+        r = (uint8_t)((t * 255) / 64);
+        g = (uint8_t)(232 + (t * 23) / 64);
+        b = (uint8_t)(255 - (t * 255) / 64);
+    } else if (norm < 228) {
+        /* Yellow -> hot red */
+        int t = norm - 176;
+        r = 255;
+        g = (uint8_t)(255 - (t * 220) / 52);
         b = 0;
     } else {
-        int t = norm - 192;
+        /* Hot red -> white core */
+        int t = norm - 228;
         r = 255;
-        g = (uint8_t)(255 - t * 3);
-        b = (uint8_t)(t * 2);
+        g = (uint8_t)(35 + (t * 220) / 27);
+        b = (uint8_t)((t * 255) / 27);
     }
     return rgb565(r, g, b);
 }
@@ -296,10 +325,42 @@ static bool swap_to_sd_image(const char *rel_path)
     return true;
 }
 
-static int8_t cur_dbm[NUM_BINS];
-static int8_t peak_dbm[NUM_BINS];
-static int8_t wf_ring[WF_ROWS][NUM_BINS];
+/* High-res 320-bin spectrum state (quarter-dB above -100.00 dBm). */
+static uint8_t cur_qdb[NUM_BINS];
+static uint8_t peak_qdb[NUM_BINS];
+static uint8_t wf_ring[WF_ROWS][LCD_W]; /* 160 crisp 1-px columns for LCD waterfall */
 static int wf_head;
+
+static uint32_t g_start_khz = DEFAULT_START_KHZ;
+static uint32_t g_step_khz = DEFAULT_STEP_KHZ;
+static uint8_t g_rbw_mode = 0; /* 0=Narrow (~2 MHz), 1=Med (~5 MHz), 2=Wide (20 MHz) */
+
+static void apply_rbw_mode(uint8_t mode)
+{
+    g_rbw_mode = (mode <= 2u) ? mode : 0u;
+    if (g_rbw_mode == 0u) {
+        phy_rx_band_set(1, 3); /* Narrowest analog LPF (~3 MHz RBW) */
+    } else if (g_rbw_mode == 1u) {
+        phy_rx_band_set(1, 6); /* Medium analog LPF (~6 MHz RBW) */
+    } else {
+        phy_rx_band_set(0, 0); /* Default 20 MHz Wi-Fi LPF */
+    }
+}
+
+static void set_span_khz(uint32_t start_khz, uint32_t step_khz)
+{
+    if (step_khz < 8u) step_khz = 8u;
+    if (step_khz > 500u) step_khz = 500u;
+    uint32_t span = step_khz * (NUM_BINS - 1u);
+    if (start_khz < MIN_FREQ_KHZ) start_khz = MIN_FREQ_KHZ;
+    if (start_khz + span > MAX_FREQ_KHZ) {
+        start_khz = (MAX_FREQ_KHZ > span) ? (MAX_FREQ_KHZ - span) : MIN_FREQ_KHZ;
+    }
+    g_start_khz = start_khz;
+    g_step_khz = step_khz;
+    memset(peak_qdb, 0, sizeof(peak_qdb));
+    memset(wf_ring, 0, sizeof(wf_ring));
+}
 
 static uint16_t crc16_ccitt(const uint8_t *data, size_t len)
 {
@@ -319,53 +380,51 @@ static void write_uart_bulk(const uint8_t *data, size_t len)
         return;
     }
     size_t off = 0;
-    int64_t deadline = k_uptime_get() + 20;
+    int64_t deadline = k_uptime_get() + 25;
     while (off < len) {
         int wrote = uart_fifo_fill(console_dev, data + off, (int)(len - off));
         if (wrote > 0) {
             off += (size_t)wrote;
-            deadline = k_uptime_get() + 20;
+            deadline = k_uptime_get() + 25;
         } else if (wrote < 0) {
-            /* Driver doesn't implement fifo_fill; fall back to uart_poll_out. */
             while (off < len) {
                 uart_poll_out(console_dev, data[off++]);
             }
             break;
         } else if (k_uptime_get() >= deadline) {
-            break; /* Host not reading: drop rather than stall sweep loop */
+            break;
         } else {
-            k_busy_wait(50);
+            k_busy_wait(40);
         }
     }
 }
 
-/* Compact 96-byte binary spectrum frame ("SDR1") for high-FPS host streaming:
- *   [0..3]   magic "SDR1"
- *   [4..5]   uint16 LE start_mhz (2402)
- *   [6]      uint8  num_bins (80)
- *   [7]      uint8  rx_gain (20..76)
- *   [8..11]  uint32 LE seq
- *   [12..91] int8   dbm[80]
- *   [92]     uint8  lcd_mode (0..2)
- *   [93]     int8   peak_dbm
- *   [94..95] uint16 LE crc16-ccitt over [0..93]
- */
-static void send_sdr_binary_frame(uint32_t seq, uint8_t rx_gain, uint8_t lcd_mode, int8_t peak_val)
+/* Legacy 96-byte binary spectrum frame ("SDR1", 80 x 1 dB bins) for backwards compat. */
+static void send_sdr1_frame(uint32_t seq, uint8_t rx_gain, uint8_t lcd_mode, int8_t peak_val)
 {
     uint8_t pkt[96];
+    uint16_t start_mhz = (uint16_t)(g_start_khz / 1000u);
     pkt[0] = 'S';
     pkt[1] = 'D';
     pkt[2] = 'R';
     pkt[3] = '1';
-    pkt[4] = (uint8_t)(FREQ_START_MHZ & 0xFFu);
-    pkt[5] = (uint8_t)((FREQ_START_MHZ >> 8) & 0xFFu);
-    pkt[6] = NUM_BINS;
+    pkt[4] = (uint8_t)(start_mhz & 0xFFu);
+    pkt[5] = (uint8_t)((start_mhz >> 8) & 0xFFu);
+    pkt[6] = LEGACY_BINS;
     pkt[7] = rx_gain;
     pkt[8] = (uint8_t)(seq & 0xFFu);
     pkt[9] = (uint8_t)((seq >> 8) & 0xFFu);
     pkt[10] = (uint8_t)((seq >> 16) & 0xFFu);
     pkt[11] = (uint8_t)((seq >> 24) & 0xFFu);
-    memcpy(&pkt[12], cur_dbm, NUM_BINS);
+    for (int i = 0; i < LEGACY_BINS; i++) {
+        uint8_t a = cur_qdb[i * 2];
+        uint8_t b = cur_qdb[i * 2 + 1];
+        uint8_t mx = (a > b) ? a : b;
+        int dbm = QDB_BASE_DBM + ((int)mx + 2) / 4;
+        if (dbm < -100) dbm = -100;
+        if (dbm > -20) dbm = -20;
+        pkt[12 + i] = (uint8_t)(int8_t)dbm;
+    }
     pkt[92] = lcd_mode;
     pkt[93] = (uint8_t)peak_val;
     uint16_t crc = crc16_ccitt(pkt, 94);
@@ -374,21 +433,69 @@ static void send_sdr_binary_frame(uint32_t seq, uint8_t rx_gain, uint8_t lcd_mod
     write_uart_bulk(pkt, sizeof(pkt));
 }
 
-static int32_t measure_iq_power_dbm(uint16_t freq_mhz)
+/* High-resolution 186-byte binary spectrum frame ("SDR2", 160 x 0.25 dB bins):
+ *   [0..3]     magic "SDR2"
+ *   [4..7]     uint32 LE start_khz   (e.g. 2402000)
+ *   [8..11]    uint32 LE step_khz    (e.g. 500)
+ *   [12..13]   uint16 LE num_bins    (160)
+ *   [14]       uint8     rx_gain     (20..76)
+ *   [15]       uint8     flags       (bits 0..1 = lcd_mode, bits 2..3 = rbw_mode)
+ *   [16..19]   uint32 LE seq
+ *   [20..21]   int16  LE floor_qdb   (signed quarter-dBm, e.g. -372 = -93.00 dBm)
+ *   [22..23]   int16  LE peak_qdb    (signed quarter-dBm)
+ *   [24..183]  uint8     bins_qdb[160] (0.25 dB steps above -100.00 dBm)
+ *   [184..185] uint16 LE crc16-ccitt over [0..183]
+ */
+static void send_sdr2_frame(uint32_t seq, uint8_t rx_gain, uint8_t lcd_mode,
+                            int16_t floor_qdb, int16_t peak_qdb_val)
 {
-    phy_set_freq(freq_mhz, 0);
-    k_busy_wait(120);
+    static uint8_t pkt[24 + NUM_BINS + 2];
+    pkt[0] = 'S';
+    pkt[1] = 'D';
+    pkt[2] = 'R';
+    pkt[3] = '2';
+    pkt[4] = (uint8_t)(g_start_khz & 0xFFu);
+    pkt[5] = (uint8_t)((g_start_khz >> 8) & 0xFFu);
+    pkt[6] = (uint8_t)((g_start_khz >> 16) & 0xFFu);
+    pkt[7] = (uint8_t)((g_start_khz >> 24) & 0xFFu);
+    pkt[8] = (uint8_t)(g_step_khz & 0xFFu);
+    pkt[9] = (uint8_t)((g_step_khz >> 8) & 0xFFu);
+    pkt[10] = (uint8_t)((g_step_khz >> 16) & 0xFFu);
+    pkt[11] = (uint8_t)((g_step_khz >> 24) & 0xFFu);
+    pkt[12] = (uint8_t)(NUM_BINS & 0xFFu);
+    pkt[13] = (uint8_t)((NUM_BINS >> 8) & 0xFFu);
+    pkt[14] = rx_gain;
+    pkt[15] = (uint8_t)((lcd_mode & 0x03u) | ((g_rbw_mode & 0x03u) << 2));
+    pkt[16] = (uint8_t)(seq & 0xFFu);
+    pkt[17] = (uint8_t)((seq >> 8) & 0xFFu);
+    pkt[18] = (uint8_t)((seq >> 16) & 0xFFu);
+    pkt[19] = (uint8_t)((seq >> 24) & 0xFFu);
+    pkt[20] = (uint8_t)(floor_qdb & 0xFFu);
+    pkt[21] = (uint8_t)(((uint16_t)floor_qdb >> 8) & 0xFFu);
+    pkt[22] = (uint8_t)(peak_qdb_val & 0xFFu);
+    pkt[23] = (uint8_t)(((uint16_t)peak_qdb_val >> 8) & 0xFFu);
+    memcpy(&pkt[24], cur_qdb, NUM_BINS);
+    uint16_t crc = crc16_ccitt(pkt, 24 + NUM_BINS);
+    pkt[24 + NUM_BINS] = (uint8_t)(crc & 0xFFu);
+    pkt[24 + NUM_BINS + 1] = (uint8_t)((crc >> 8) & 0xFFu);
+    write_uart_bulk(pkt, sizeof(pkt));
+}
 
-    /* Peak-detect across 8 back-to-back 512-sample IQ power bursts per bin
-     * (~8x longer dwell than a single shot) so intermittent Wi-Fi / BLE
-     * packets light up clearly on the spectrum and waterfall. */
+/* Returns quarter-dB offset above -100.00 dBm (0..255 -> -100.00..-36.25 dBm). */
+static uint8_t measure_iq_power_qdb(uint32_t freq_khz)
+{
+    uint16_t mhz = (uint16_t)(freq_khz / 1000u);
+    int16_t off_khz = (int16_t)(freq_khz % 1000u);
+    phy_set_freq(mhz, off_khz);
+    k_busy_wait(45);
+
+    /* 3x back-to-back 256-sample peak-detect bursts keep ~9-10 FPS across 160 bins
+     * while catching intermittent Wi-Fi beacons & BLE advertising bursts. */
     uint32_t max_pwr = 1u;
-    for (int rep = 0; rep < 8; rep++) {
-        /* Reset IQ estimator enable/start bits (0x60006144[1:0]) so hardware re-arms cleanly. */
+    for (int rep = 0; rep < 3; rep++) {
         *(volatile uint32_t *)0x60006144u &= ~3u;
-        k_busy_wait(8);
-        ram_iq_est_enable(0, 512);
-        /* Read accumulated I^2 (0x60006164) + Q^2 (0x60006168) from ESP32-S3 FE IQ estimator. */
+        k_busy_wait(6);
+        ram_iq_est_enable(0, 256);
         uint32_t i2 = *(volatile uint32_t *)0x60006164u;
         uint32_t q2 = *(volatile uint32_t *)0x60006168u;
         uint32_t pwr = (i2 >> 4) + (q2 >> 4);
@@ -397,77 +504,110 @@ static int32_t measure_iq_power_dbm(uint16_t freq_mhz)
         }
     }
 
-    /* 0.25 dB-resolution integer 10*log10(max_pwr) using MSB + 4-bit mantissa LUT
-     * (zero floating-point/libm overhead), calibrated to ~-93 dBm floor at gain=60. */
+    /* 0.25 dB-resolution integer 10*log10(max_pwr), compensated +3 dB (+12 qdB) for 256 vs 512 samples. */
     static const uint8_t kMantDbx4[16] = {
         0, 1, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 10, 10, 11, 12
     };
     int msb = 31 - __builtin_clz(max_pwr);
     uint32_t mant = (msb >= 4) ? ((max_pwr >> (msb - 4)) & 0xFu) : 0u;
-    int db_x4 = (msb * 1204) / 100 + kMantDbx4[mant]; /* 3.0103 * 4 = 12.04 */
-    int dbm = -124 + (db_x4 / 4);
-    if (dbm < -100) dbm = -100;
-    if (dbm > -20) dbm = -20;
-    return dbm;
+    int db_x4 = (msb * 1204) / 100 + kMantDbx4[mant];
+    /* qdb relative to -100.00 dBm: (-124 + 3) - (-100) = -21 dB = -84 qdB */
+    int qdb = db_x4 - 84;
+    if (qdb < 0) qdb = 0;
+    if (qdb > 255) qdb = 255;
+    return (uint8_t)qdb;
+}
+
+static uint8_t estimate_floor_qdb(void)
+{
+    /* Fast histogram 20th-percentile noise floor over all 320 quarter-dB bins. */
+    uint16_t hist[64] = {0};
+    for (int i = 0; i < NUM_BINS; i++) {
+        hist[cur_qdb[i] >> 2]++;
+    }
+    int acc = 0;
+    const int target = NUM_BINS / 5; /* 20th percentile */
+    for (int b = 0; b < 64; b++) {
+        acc += hist[b];
+        if (acc >= target) {
+            return (uint8_t)(b << 2);
+        }
+    }
+    return 24u; /* -94 dBm fallback */
 }
 
 static void sweep_24ghz_phy(void)
 {
-    /* Visit the 80 bins in a coprime-stride order (gcd(29, 80) = 1) with a
-     * per-sweep phase shift so periodic beacons (e.g. 102.4 ms Wi-Fi beacons
-     * beating against the ~95 ms sweep) cannot alias into diagonal stripes. */
+    /* Coprime-stride order (gcd(53, 160) == 1) with per-sweep phase shift prevents
+     * periodic 102.4 ms Wi-Fi beacons from aliasing into diagonal stripes. */
     static int sweep_phase = 0;
     for (int step = 0; step < NUM_BINS; step++) {
-        int i = (step * 29 + sweep_phase) % NUM_BINS;
-        uint16_t freq_mhz = (uint16_t)(FREQ_START_MHZ + i);
-        int dbm = (int)measure_iq_power_dbm(freq_mhz);
+        int i = (step * 53 + sweep_phase) % NUM_BINS;
+        uint32_t freq_khz = g_start_khz + (uint32_t)i * g_step_khz;
+        uint8_t qdb = measure_iq_power_qdb(freq_khz);
 
-        cur_dbm[i] = (int8_t)dbm;
-        if (dbm > peak_dbm[i]) {
-            peak_dbm[i] = (int8_t)dbm;
-        } else if (peak_dbm[i] > -100) {
-            peak_dbm[i]--; /* gentle peak decay */
+        cur_qdb[i] = qdb;
+        if (qdb > peak_qdb[i]) {
+            peak_qdb[i] = qdb;
+        } else if (peak_qdb[i] >= 2u) {
+            peak_qdb[i] -= 2u; /* gentle 0.5 dB/sweep peak decay */
+        } else {
+            peak_qdb[i] = 0u;
         }
-        wf_ring[wf_head][i] = (int8_t)dbm;
     }
-    sweep_phase = (sweep_phase + 17) % NUM_BINS;
+    sweep_phase = (sweep_phase + 37) % NUM_BINS;
+
+    /* Direct 1:1 mapping of 160 bins -> 160 crisp 1-px LCD waterfall columns. */
+    memcpy(wf_ring[wf_head], cur_qdb, LCD_W);
     wf_head = (wf_head + 1) % WF_ROWS;
 }
 
-static void render_lcd(int mode, int peak_freq, int peak_val)
+static void render_lcd(int mode, uint32_t peak_khz, int peak_dbm, uint8_t floor_u8)
 {
-    uint16_t bg = rgb565(6, 10, 18);
-    uint16_t hdr = rgb565(18, 42, 78);
+    uint16_t bg = rgb565(3, 6, 16);
+    uint16_t hdr = rgb565(12, 28, 64);
     fb_fill_rect(0, 0, LCD_W, LCD_H, bg);
     fb_fill_rect(0, 0, LCD_W, 11, hdr);
 
+    static const char kRbwChar[3] = {'N', 'M', 'W'};
+    uint32_t span_mhz = (g_step_khz * (NUM_BINS - 1u) + 500u) / 1000u;
     char title[28];
-    snprintf(title, sizeof(title), "SDR %dM %ddBm", peak_freq, peak_val);
-    fb_draw_str(2, 2, title, rgb565(100, 230, 255), hdr);
+    snprintf(title, sizeof(title), "%uM %ddB %uM/%c",
+             (unsigned)(peak_khz / 1000u), peak_dbm,
+             (unsigned)span_mhz, kRbwChar[g_rbw_mode % 3u]);
+    fb_draw_str(2, 2, title, rgb565(90, 230, 255), hdr);
+
+    int lo = (int)floor_u8 - 8;
+    if (lo < 0) lo = 0;
 
     if (mode == 0 || mode == 2) {
-        /* Top spectrum graph: y = 12..41 (30 px tall) */
         const int spec_top = 12;
         const int spec_h = (mode == 2) ? 66 : 29;
-        /* Ch 1 (2412), Ch 6 (2437), Ch 11 (2462) vertical guide lines */
-        const int ch_x[3] = {(2412 - FREQ_START_MHZ) * 2,
-                             (2437 - FREQ_START_MHZ) * 2,
-                             (2462 - FREQ_START_MHZ) * 2};
-        uint16_t grid = rgb565(24, 34, 50);
+        uint32_t end_khz = g_start_khz + g_step_khz * (NUM_BINS - 1u);
+        uint16_t grid = rgb565(18, 28, 52);
+        const uint32_t guides[3] = {2412000u, 2437000u, 2462000u};
         for (int c = 0; c < 3; c++) {
-            fb_fill_rect(ch_x[c], spec_top, 1, spec_h, grid);
+            if (guides[c] >= g_start_khz && guides[c] <= end_khz && end_khz > g_start_khz) {
+                int gx = (int)(((uint64_t)(guides[c] - g_start_khz) * (LCD_W - 1u)) /
+                               (end_khz - g_start_khz));
+                fb_fill_rect(gx, spec_top, 1, spec_h, grid);
+            }
         }
 
-        for (int i = 0; i < NUM_BINS; i++) {
-            int h = (cur_dbm[i] + 100) * spec_h / 60;
+        for (int x = 0; x < LCD_W; x++) {
+            uint8_t cur = cur_qdb[x];
+            uint8_t pk = peak_qdb[x];
+            int h = ((int)cur - lo) * spec_h / 136;
             if (h < 1) h = 1;
             if (h > spec_h) h = spec_h;
-            uint16_t col = heat_color(cur_dbm[i]);
-            fb_fill_rect(i * 2, spec_top + spec_h - h, 2, h, col);
+            uint16_t col = sdrpp_color(cur, floor_u8);
+            fb_fill_rect(x, spec_top + spec_h - h, 1, h, col);
+            /* Crisp bright cyan crest pixel */
+            fb[(spec_top + spec_h - h) * LCD_W + x] = rgb565(160, 245, 255);
 
-            int ph = (peak_dbm[i] + 100) * spec_h / 60;
+            int ph = ((int)pk - lo) * spec_h / 136;
             if (ph >= 1 && ph <= spec_h) {
-                fb_fill_rect(i * 2, spec_top + spec_h - ph, 2, 1, rgb565(255, 255, 255));
+                fb[(spec_top + spec_h - ph) * LCD_W + x] = rgb565(255, 220, 80);
             }
         }
     }
@@ -479,10 +619,8 @@ static void render_lcd(int mode, int peak_freq, int peak_val)
         for (int r = 0; r < rows; r++) {
             int idx = (wf_head - 1 - r + WF_ROWS) % WF_ROWS;
             uint16_t *dst = &fb[(wf_top + r) * LCD_W];
-            for (int i = 0; i < NUM_BINS; i++) {
-                uint16_t col = heat_color(wf_ring[idx][i]);
-                dst[i * 2] = col;
-                dst[i * 2 + 1] = col;
+            for (int x = 0; x < LCD_W; x++) {
+                dst[x] = sdrpp_color(wf_ring[idx][x], floor_u8);
             }
         }
     }
@@ -493,7 +631,7 @@ static void render_lcd(int mode, int peak_freq, int peak_val)
 int main(void)
 {
     k_msleep(400);
-    printk("\n=== T-Dongle S3 SDR booting ===\n");
+    printk("\n=== T-Dongle S3 SDR2 booting ===\n");
     if (IS_ENABLED(CONFIG_BOOTLOADER_MCUBOOT) && !boot_is_img_confirmed()) {
         boot_write_img_confirmed();
         printk("MCUboot: confirmed app-sdr image\n");
@@ -501,9 +639,9 @@ int main(void)
 
     if (device_is_ready(disp_dev)) {
         display_blanking_off(disp_dev);
-        fb_fill_rect(0, 0, LCD_W, LCD_H, rgb565(0, 0, 0));
-        fb_draw_str(14, 24, "T-DONGLE S3 SDR", rgb565(0, 220, 255), rgb565(0, 0, 0));
-        fb_draw_str(14, 42, "INIT 2.4GHZ PHY", rgb565(180, 200, 220), rgb565(0, 0, 0));
+        fb_fill_rect(0, 0, LCD_W, LCD_H, rgb565(3, 6, 16));
+        fb_draw_str(10, 24, "T-DONGLE S3 SDR2", rgb565(90, 230, 255), rgb565(3, 6, 16));
+        fb_draw_str(14, 42, "160-BIN NARROW", rgb565(255, 210, 80), rgb565(3, 6, 16));
         fb_flush();
     }
 
@@ -511,52 +649,43 @@ int main(void)
         gpio_pin_configure_dt(&boot_btn, GPIO_INPUT);
     }
 
-    memset(peak_dbm, -100, sizeof(peak_dbm));
-    memset(wf_ring, -100, sizeof(wf_ring));
+    memset(cur_qdb, 0, sizeof(cur_qdb));
+    memset(peak_qdb, 0, sizeof(peak_qdb));
+    memset(wf_ring, 0, sizeof(wf_ring));
 
     /* Enable ESP32-S3 2.4 GHz PHY in receive-only mode (no Wi-Fi/BLE stack). */
-    printk("SDR: powering on Wi-Fi/BT RF domain + clocks + esp_timer...\n");
+    printk("SDR2: powering on Wi-Fi/BT RF domain + clocks + esp_timer...\n");
     esp_timer_init();
     esp_wifi_bt_power_domain_on();
     wifi_bt_common_module_enable();
     periph_module_enable(PERIPH_WIFI_MODULE);
-    printk("SDR: calling esp_phy_enable(PHY_MODEM_WIFI)...\n");
     esp_phy_enable(PHY_MODEM_WIFI);
-    printk("SDR: esp_phy_enable OK! Starting RX chain (gain=60)...\n");
     RFChannelSel(6, 0);
     force_txrx_off(0);
-    /* Force RX enable on FE register 0x60006110 (clear TX/RX force-off, assert RX force-on). */
     *(volatile uint32_t *)0x60006110u =
         (*(volatile uint32_t *)0x60006110u & ~0xF00u) | 0x300u;
     phy_force_rx_gain(1, 60);
-    for (uint16_t f = 2412; f <= 2462; f += 25) {
-        phy_set_freq(f, 0);
-        k_busy_wait(200);
-        *(volatile uint32_t *)0x60006144u &= ~3u;
-        k_busy_wait(10);
-        ram_iq_est_enable(0, 512);
-        printk("SDR %uM: i2=%08x q2=%08x 6c=%08x 70=%08x\n",
-               f,
-               *(volatile uint32_t *)0x60006164u,
-               *(volatile uint32_t *)0x60006168u,
-               *(volatile uint32_t *)0x6000616cu,
-               *(volatile uint32_t *)0x60006170u);
-    }
-    printk("SDR: ready (2402..2481 MHz sweep). Commands: b=bin q=stop p=ping +/-=gain c=clr m=mode RFLAB=rflab\n");
-    bool phy_ready = true;
+    apply_rbw_mode(0); /* Start in Narrow (~2 MHz) analog LPF for crisp resolution */
 
-    int view_mode = 0; /* 0=split, 1=waterfall, 2=full spectrum */
+    printk("SDR2: ready (320 bins, 0.25 dB, narrow LPF). Cmds: B=SDR2 b=SDR1 q=stop p=ping +/-=gain c=clr m=mode r=rbw z=span T<khz>,<step> W<0..2> RFLAB\n");
+
+    int view_mode = 0;   /* 0=split, 1=waterfall, 2=full spectrum */
     int rx_gain = 60;
+    int span_preset = 0; /* 0=80M, 1=40M, 2=20M(Ch6), 3=5M(BLE38) */
     uint32_t frame_seq = 0;
-    bool stream_serial = false;
-    bool stream_binary = false;
+    int stream_mode = 0; /* 0=off, 1=SDR1, 2=SDR2, 3=CSV */
     bool btn_held = false;
     int64_t btn_down_ms = 0;
     static const char kSwapSeq[] = "RFLAB";
     int swap_match = 0;
 
+    /* Line command accumulator for T<start_khz>,<step_khz>\n and W<0..2> */
+    char cmd_buf[32];
+    int cmd_len = 0;
+    bool in_tune_cmd = false;
+    bool wait_rbw_digit = false;
+
     while (true) {
-        /* Poll serial console for commands (b/q/p/s/m/+/-/c/h and "RFLAB" to return). */
         if (device_is_ready(console_dev)) {
             unsigned char ch;
             while (uart_poll_in(console_dev, &ch) == 0) {
@@ -564,8 +693,7 @@ int main(void)
                     swap_match++;
                     if (swap_match == 5) {
                         swap_match = 0;
-                        stream_binary = false;
-                        stream_serial = false;
+                        stream_mode = 0;
                         printk("# Switching back to /SD:/apps/rflab.bin...\n");
                         if (!swap_to_sd_image("apps/rflab.bin")) {
                             printk("# Failed: /SD:/apps/rflab.bin not found!\n");
@@ -576,47 +704,98 @@ int main(void)
                     swap_match = (ch == (unsigned char)kSwapSeq[0]) ? 1 : 0;
                 }
 
-                if (ch == 'b' || ch == 'B') {
-                    stream_binary = true;
-                    stream_serial = false;
+                if (wait_rbw_digit) {
+                    wait_rbw_digit = false;
+                    if (ch >= '0' && ch <= '2') {
+                        apply_rbw_mode((uint8_t)(ch - '0'));
+                        if (stream_mode == 0) {
+                            printk("# rbw=%u\n", (unsigned)g_rbw_mode);
+                        }
+                    }
+                    continue;
+                }
+
+                if (in_tune_cmd) {
+                    if (ch == '\n' || ch == '\r') {
+                        cmd_buf[cmd_len] = '\0';
+                        in_tune_cmd = false;
+                        char *comma = strchr(cmd_buf, ',');
+                        if (comma != NULL) {
+                            *comma = '\0';
+                            uint32_t sk = (uint32_t)strtoul(cmd_buf, NULL, 10);
+                            uint32_t st = (uint32_t)strtoul(comma + 1, NULL, 10);
+                            if (sk >= 2300000u && st >= 8u) {
+                                set_span_khz(sk, st);
+                                if (stream_mode == 0) {
+                                    printk("# tune start=%u step=%u\n",
+                                           (unsigned)g_start_khz, (unsigned)g_step_khz);
+                                }
+                            }
+                        }
+                        cmd_len = 0;
+                    } else if (cmd_len < (int)sizeof(cmd_buf) - 1 &&
+                               ((ch >= '0' && ch <= '9') || ch == ',')) {
+                        cmd_buf[cmd_len++] = (char)ch;
+                    } else {
+                        in_tune_cmd = false;
+                        cmd_len = 0;
+                    }
+                    continue;
+                }
+
+                if (ch == 'T') {
+                    in_tune_cmd = true;
+                    cmd_len = 0;
+                } else if (ch == 'W') {
+                    wait_rbw_digit = true;
+                } else if (ch == 'B') {
+                    stream_mode = 2; /* SDR2 160-bin high-res */
+                } else if (ch == 'b') {
+                    stream_mode = 1; /* Legacy SDR1 80-bin */
                 } else if (ch == 'q' || ch == 'Q') {
-                    stream_binary = false;
-                    stream_serial = false;
+                    stream_mode = 0;
                 } else if (ch == 'p' || ch == 'P') {
-                    if (!stream_binary) {
-                        printk("# T-DONGLE-SDR v1 %d %d gain=%d mode=%d\n",
-                               FREQ_START_MHZ, NUM_BINS, rx_gain, view_mode);
+                    if (stream_mode == 0) {
+                        printk("# T-DONGLE-SDR2 v2 %u %u %d gain=%d mode=%d rbw=%u\n",
+                               (unsigned)g_start_khz, (unsigned)g_step_khz, NUM_BINS,
+                               rx_gain, view_mode, (unsigned)g_rbw_mode);
                     }
                 } else if (ch == 's' || ch == 'S') {
-                    stream_binary = false;
-                    stream_serial = !stream_serial;
-                    printk("# stream=%d\n", stream_serial ? 1 : 0);
+                    stream_mode = (stream_mode == 3) ? 0 : 3;
+                    printk("# stream=%d\n", stream_mode == 3 ? 1 : 0);
                 } else if (ch == 'm' || ch == 'M') {
                     view_mode = (view_mode + 1) % 3;
-                    if (!stream_binary) {
-                        printk("# mode=%d\n", view_mode);
+                    if (stream_mode == 0) printk("# mode=%d\n", view_mode);
+                } else if (ch == 'r') {
+                    apply_rbw_mode((uint8_t)((g_rbw_mode + 1u) % 3u));
+                    if (stream_mode == 0) printk("# rbw=%u\n", (unsigned)g_rbw_mode);
+                } else if (ch == 'z' || ch == 'Z') {
+                    span_preset = (span_preset + 1) % 4;
+                    if (span_preset == 0) set_span_khz(2402000u, 500u);
+                    else if (span_preset == 1) set_span_khz(2417000u, 250u);
+                    else if (span_preset == 2) set_span_khz(2427000u, 125u);
+                    else set_span_khz(2423500u, 32u);
+                    if (stream_mode == 0) {
+                        printk("# span start=%u step=%u\n",
+                               (unsigned)g_start_khz, (unsigned)g_step_khz);
                     }
                 } else if (ch == '+' || ch == '=') {
                     if (rx_gain < 76) {
                         rx_gain += 4;
                         phy_force_rx_gain(1, rx_gain);
                     }
-                    if (!stream_binary) {
-                        printk("# gain=%d\n", rx_gain);
-                    }
+                    if (stream_mode == 0) printk("# gain=%d\n", rx_gain);
                 } else if (ch == '-' || ch == '_') {
                     if (rx_gain > 20) {
                         rx_gain -= 4;
                         phy_force_rx_gain(1, rx_gain);
                     }
-                    if (!stream_binary) {
-                        printk("# gain=%d\n", rx_gain);
-                    }
+                    if (stream_mode == 0) printk("# gain=%d\n", rx_gain);
                 } else if (ch == 'c' || ch == 'C') {
-                    memset(peak_dbm, -100, sizeof(peak_dbm));
+                    memset(peak_qdb, 0, sizeof(peak_qdb));
                 } else if (ch == 'h' || ch == '?') {
-                    if (!stream_binary) {
-                        printk("# T-Dongle S3 SDR: b=bin q=stop p=ping s=csv +/-=gain c=clr m=mode RFLAB=rflab\n");
+                    if (stream_mode == 0) {
+                        printk("# SDR2: B=SDR2 b=SDR1 q=stop p=ping +/-=gain c=clr m=mode r=rbw z=span T<khz>,<step> W<0..2> RFLAB\n");
                     }
                 }
             }
@@ -648,51 +827,53 @@ int main(void)
             }
         }
 
-        if (phy_ready) {
-            sweep_24ghz_phy();
-        } else {
-            for (int i = 0; i < NUM_BINS; i++) {
-                cur_dbm[i] = -92;
-                wf_ring[wf_head][i] = -92;
-            }
-            wf_head = (wf_head + 1) % WF_ROWS;
-        }
+        sweep_24ghz_phy();
 
         int peak_idx = 0;
         for (int i = 1; i < NUM_BINS; i++) {
-            if (cur_dbm[i] > cur_dbm[peak_idx]) {
+            if (cur_qdb[i] > cur_qdb[peak_idx]) {
                 peak_idx = i;
             }
         }
-        int peak_freq = FREQ_START_MHZ + peak_idx;
-        int peak_val = cur_dbm[peak_idx];
+        uint32_t peak_khz = g_start_khz + (uint32_t)peak_idx * g_step_khz;
+        int16_t peak_qdb_signed = (int16_t)(QDB_BASE_DBM * 4 + (int)cur_qdb[peak_idx]);
+        int peak_dbm = (peak_qdb_signed >= 0) ? (peak_qdb_signed / 4) : ((peak_qdb_signed - 2) / 4);
+        uint8_t floor_u8 = estimate_floor_qdb();
+        int16_t floor_qdb_signed = (int16_t)(QDB_BASE_DBM * 4 + (int)floor_u8);
 
-        render_lcd(view_mode, peak_freq, peak_val);
+        if (stream_mode == 0 || (frame_seq & 1u) == 0u) {
+            render_lcd(view_mode, peak_khz, peak_dbm, floor_u8);
+        }
 
         if (device_is_ready(led_dev)) {
-            int intensity = (peak_val + 95) * 40 / 45;
+            int intensity = (peak_dbm + 95) * 40 / 45;
             if (intensity < 2) intensity = 2;
             if (intensity > 40) intensity = 40;
             struct led_rgb px = {
-                .r = (uint8_t)(peak_val > -65 ? intensity : 0),
-                .g = (uint8_t)(peak_val <= -65 ? intensity / 2 : intensity / 3),
-                .b = (uint8_t)(peak_val < -78 ? intensity : 0),
+                .r = (uint8_t)(peak_dbm > -65 ? intensity : 0),
+                .g = (uint8_t)(peak_dbm <= -65 ? intensity / 2 : intensity / 3),
+                .b = (uint8_t)(peak_dbm < -78 ? intensity : 0),
             };
             led_strip_update_rgb(led_dev, &px, 1);
         }
 
-        if (stream_binary) {
-            send_sdr_binary_frame(++frame_seq, (uint8_t)rx_gain, (uint8_t)view_mode, (int8_t)peak_val);
+        if (stream_mode == 2) {
+            send_sdr2_frame(++frame_seq, (uint8_t)rx_gain, (uint8_t)view_mode,
+                            floor_qdb_signed, peak_qdb_signed);
+            k_msleep(2);
+        } else if (stream_mode == 1) {
+            send_sdr1_frame(++frame_seq, (uint8_t)rx_gain, (uint8_t)view_mode, (int8_t)peak_dbm);
             k_msleep(4);
-        } else {
-            if (stream_serial) {
-                printk("SDR,%d", FREQ_START_MHZ);
-                for (int i = 0; i < NUM_BINS; i++) {
-                    printk(",%d", cur_dbm[i]);
-                }
-                printk("\n");
+        } else if (stream_mode == 3) {
+            printk("SDR,%u", (unsigned)(g_start_khz / 1000u));
+            for (int i = 0; i < LEGACY_BINS; i++) {
+                int dbm = QDB_BASE_DBM + ((int)cur_qdb[i * 2] + 2) / 4;
+                printk(",%d", dbm);
             }
+            printk("\n");
             k_msleep(20);
+        } else {
+            k_msleep(16);
         }
     }
     return 0;

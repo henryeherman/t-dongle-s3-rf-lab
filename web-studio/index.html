@@ -261,26 +261,43 @@
       </div>
       <div class="controls-bar" style="padding:7px 14px;">
         <span style="font-size:0.83rem;color:var(--muted);">Palette:</span>
-        <button class="ui-btn pal-btn active" data-pal="inferno">Inferno</button>
+        <button class="ui-btn pal-btn active" data-pal="sdrpp">SDR++ Classic</button>
+        <button class="ui-btn pal-btn" data-pal="inferno">Inferno</button>
         <button class="ui-btn pal-btn" data-pal="turbo">Turbo</button>
+        <button class="ui-btn pal-btn" data-pal="plasma">Plasma</button>
         <button class="ui-btn pal-btn" data-pal="viridis">Viridis</button>
-        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">Power Avg Window:</span>
-        <button class="ui-btn win-btn" data-win="1">1 (Raw)</button>
-        <button class="ui-btn win-btn" data-win="8">8 (~0.8s)</button>
-        <button class="ui-btn win-btn active" data-win="25">25 (~2.5s)</button>
-        <button class="ui-btn win-btn" data-win="60">60 (~6s)</button>
-        <button class="ui-btn win-btn" data-win="120">120 (~12s)</button>
-        <label style="font-size:0.84rem;margin-left:8px;"><input id="chkPeak" type="checkbox" checked /> Peak Hold</label>
-        <label style="font-size:0.84rem;"><input id="chkDecay" type="checkbox" checked /> Decay</label>
+        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">Span:</span>
+        <button class="ui-btn span-btn active" data-start="2402000" data-step="500">Full 80M</button>
+        <button class="ui-btn span-btn" data-start="2402000" data-step="125">Ch 1 (20M)</button>
+        <button class="ui-btn span-btn" data-start="2427000" data-step="125">Ch 6 (20M)</button>
+        <button class="ui-btn span-btn" data-start="2452000" data-step="125">Ch 11 (20M)</button>
+        <button class="ui-btn span-btn" data-start="2423500" data-step="32">BLE 38 (5M)</button>
+        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">RBW:</span>
+        <button class="ui-btn rbw-btn active" data-rbw="0">Narrow</button>
+        <button class="ui-btn rbw-btn" data-rbw="1">Med</button>
+        <button class="ui-btn rbw-btn" data-rbw="2">Wide</button>
+      </div>
+      <div class="controls-bar" style="padding:6px 14px;">
+        <span style="font-size:0.83rem;color:var(--muted);">Avg:</span>
+        <button class="ui-btn win-btn" data-win="1">Raw</button>
+        <button class="ui-btn win-btn" data-win="6">6</button>
+        <button class="ui-btn win-btn active" data-win="16">16</button>
+        <button class="ui-btn win-btn" data-win="40">40</button>
+        <button class="ui-btn win-btn" data-win="90">90</button>
+        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">Range:</span>
+        <label class="mono" style="font-size:0.78rem;color:var(--muted);">Min <input id="sdrMinRange" type="range" min="-100" max="-65" value="-94" style="width:76px;vertical-align:middle;" /> <span id="sdrMinLbl">-94</span></label>
+        <label class="mono" style="font-size:0.78rem;color:var(--muted);">Max <input id="sdrMaxRange" type="range" min="-80" max="-35" value="-56" style="width:76px;vertical-align:middle;" /> <span id="sdrMaxLbl">-56</span></label>
+        <button id="btnSdrAutoRange" class="ui-btn" style="font-size:0.78rem;">Auto Range</button>
+        <label style="font-size:0.83rem;margin-left:6px;"><input id="chkPeak" type="checkbox" checked /> Peak</label>
+        <label style="font-size:0.83rem;"><input id="chkDecay" type="checkbox" checked /> Decay</label>
       </div>
       <canvas id="sdrSpecCanvas" width="1220" height="310"></canvas>
-      <div style="height:8px;"></div>
-      <canvas id="sdrWfCanvas" width="1220" height="290"></canvas>
+      <div style="height:6px;"></div>
+      <canvas id="sdrWfCanvas" width="1220" height="320"></canvas>
       <div class="tab-doc" style="border-left-color:var(--purple);background:rgba(192,132,252,0.08);">
-        <strong>📡 How SDR Spectrum Mode Works:</strong>
-        Unlike RF Lab (which decodes Wi-Fi/BLE packets), SDR Mode sweeps the ESP32-S3 radio directly across <strong>2402–2481 MHz</strong> (1 MHz/bin) and measures raw <code>I² + Q²</code> electromagnetic energy.
-        The <strong>cyan curve</strong> is a true linear-power (RMS) average over your selected sweep window; the <strong>gold line</strong> is Peak Hold; individual white dots are live packet bursts.
-        <br/><span class="try-it">Try this:</span> Stream a video on a <strong>2.4 GHz</strong> phone/hotspot or play Bluetooth audio next to the dongle, try <code>Power Avg Window = 25</code> or <code>60</code>, and lower <code>RX Gain</code> to <code>48 dB</code> if peaks flatten out!
+        <strong>📡 How High-Res SDR2 Mode Works:</strong>
+        Sweeps the ESP32-S3 fractional-N PLL with a narrowed analog baseband filter (<strong>Narrow / Med / Wide RBW</strong>) and <strong>0.25 dB</strong> precision across 160 bins (500 kHz full-band down to 32 kHz BLE ultra-zoom!).
+        Use the <strong>Span</strong> buttons to zoom into Wi-Fi Ch 1 / 6 / 11 or BLE Ch 38, and tune <strong>Min/Max Range</strong> (or click <strong>Auto Range</strong>) just like <code>SDR++</code> to make weak signals glow against a deep-blue noise floor.
         <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/sdr.html" target="_blank">Read the full SDR Guide →</a>
       </div>
     </div>
@@ -540,59 +557,96 @@
     }
 
     // -----------------------------------------------------------------------
-    // SDR State & Renderers (Linear-Power RMS Averaging + Auto-Contrast WF)
+    // SDR++ High-Resolution Spectrum & Smooth ImageData Waterfall Renderer
     // -----------------------------------------------------------------------
-    const BINS = 80;
-    const WF_ROWS = 150;
+    const WF_ROWS = 220;
     const sdr = {
-      startMhz: 2402,
+      numBins: 160,
+      startKhz: 2402000,
+      stepKhz: 500,
       rxGain: 60,
       lcdMode: 0,
+      rbwMode: 0,
       seq: 0,
       fps: 0,
       fpsCount: 0,
       fpsStart: performance.now(),
       paused: false,
-      palette: 'inferno',
-      rmsWin: 25,
+      palette: 'sdrpp',
+      rmsWin: 16,
       showPeak: true,
       peakDecay: true,
-      bins: new Int8Array(BINS).fill(-92),
-      avg: new Float32Array(BINS).fill(-92),
-      peak: new Float32Array(BINS).fill(-92),
-      floorDbm: -88,
+      minDb: -94,
+      maxDb: -56,
+      autoRangeInit: false,
+      bins: new Float32Array(160).fill(-92),
+      avg: new Float32Array(160).fill(-92),
+      peak: new Float32Array(160).fill(-92),
+      floorDbm: -90,
       wf: [],
       hoverBin: -1,
     };
 
     const PALETTES = {
-      inferno: [[0, [8,10,26]], [0.28, [74,18,118]], [0.55, [196,52,74]], [0.80, [248,148,24]], [1, [252,250,168]]],
-      turbo:   [[0, [20,28,72]], [0.25, [32,150,232]], [0.50, [68,224,128]], [0.75, [248,188,36]], [1, [235,48,36]]],
-      viridis: [[0, [14,12,38]], [0.28, [59,82,139]], [0.55, [33,145,140]], [0.80, [94,201,98]], [1, [253,231,37]]],
+      sdrpp:   [[0.00, [0,0,28]], [0.22, [0,20,160]], [0.46, [0,196,255]], [0.70, [255,235,0]], [0.88, [255,36,0]], [1.00, [255,255,255]]],
+      inferno: [[0.00, [6,6,22]], [0.26, [74,18,118]], [0.54, [196,52,74]], [0.80, [248,148,24]], [1.00, [252,250,168]]],
+      turbo:   [[0.00, [18,24,70]], [0.25, [32,150,232]], [0.50, [68,224,128]], [0.75, [248,188,36]], [1.00, [235,48,36]]],
+      plasma:  [[0.00, [13,8,135]], [0.30, [126,3,168]], [0.58, [204,71,120]], [0.82, [248,149,64]], [1.00, [240,249,33]]],
+      viridis: [[0.00, [14,12,38]], [0.28, [59,82,139]], [0.55, [33,145,140]], [0.80, [94,201,98]], [1.00, [253,231,37]]],
     };
 
-    function mapColor(dbm, floorDbm) {
-      const lo = Math.max(-98, Math.min(-70, floorDbm - 2));
-      const t = Math.max(0, Math.min(1, (dbm - lo) / 34));
-      const stops = PALETTES[sdr.palette] || PALETTES.inferno;
-      for (let i = 0; i < stops.length - 1; i++) {
-        const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
-        if (t <= t1) {
-          const f = (t - t0) / (t1 - t0);
-          return [
-            Math.round(c0[0] + (c1[0] - c0[0]) * f),
-            Math.round(c0[1] + (c1[1] - c0[1]) * f),
-            Math.round(c0[2] + (c1[2] - c0[2]) * f),
-          ];
+    // Precomputed 256-entry RGB LUT for zero-GC 60 FPS ImageData waterfall blits.
+    let palLut = new Uint8Array(256 * 3);
+    function rebuildPalLut() {
+      const stops = PALETTES[sdr.palette] || PALETTES.sdrpp;
+      for (let idx = 0; idx < 256; idx++) {
+        const t = idx / 255;
+        let rgb = stops[stops.length - 1][1];
+        for (let i = 0; i < stops.length - 1; i++) {
+          const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+          if (t <= t1) {
+            const f = (t - t0) / Math.max(1e-6, t1 - t0);
+            rgb = [
+              Math.round(c0[0] + (c1[0] - c0[0]) * f),
+              Math.round(c0[1] + (c1[1] - c0[1]) * f),
+              Math.round(c0[2] + (c1[2] - c0[2]) * f),
+            ];
+            break;
+          }
         }
+        palLut[idx * 3] = rgb[0];
+        palLut[idx * 3 + 1] = rgb[1];
+        palLut[idx * 3 + 2] = rgb[2];
       }
-      return stops[stops.length - 1][1];
+    }
+    rebuildPalLut();
+
+    function dbToLutIdx(dbm) {
+      const span = Math.max(8, sdr.maxDb - sdr.minDb);
+      const t = Math.max(0, Math.min(1, (dbm - sdr.minDb) / span));
+      return Math.round(t * 255);
     }
 
-    function rmsBandDbm(arr, a, b) {
-      let sum = 0;
-      for (let i = a; i < b; i++) sum += Math.pow(10, arr[i] / 10);
-      return 10 * Math.log10(Math.max(1e-12, sum / Math.max(1, b - a)));
+    function mapColor(dbm) {
+      const idx = dbToLutIdx(dbm) * 3;
+      return [palLut[idx], palLut[idx + 1], palLut[idx + 2]];
+    }
+
+    function rmsBandDbmRange(arr, startKhz, stepKhz, loMhz, hiMhz) {
+      let sum = 0, cnt = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const f = (startKhz + i * stepKhz) / 1000;
+        if (f >= loMhz && f <= hiMhz) { sum += Math.pow(10, arr[i] / 10); cnt++; }
+      }
+      return cnt > 0 ? 10 * Math.log10(Math.max(1e-12, sum / cnt)) : -100;
+    }
+
+    function resetSdrBuffers(n) {
+      sdr.numBins = n;
+      sdr.bins = new Float32Array(n).fill(-92);
+      sdr.avg = new Float32Array(n).fill(-92);
+      sdr.peak = new Float32Array(n).fill(-92);
+      sdr.wf = [];
     }
 
     function onSdrFrame(f) {
@@ -605,34 +659,51 @@
       }
       sdr.rxGain = f.rxGain;
       sdr.lcdMode = f.lcdMode;
+      sdr.rbwMode = f.rbwMode ?? 0;
       sdr.seq = f.seq;
       $('sdrFps').textContent = `${sdr.fps.toFixed(1)} FPS`;
       $('sdrGain').textContent = `${sdr.rxGain} dB`;
       $('btnSdrLcdMode').textContent = `LCD: ${['Split', 'Waterfall', 'Spectrum'][sdr.lcdMode] || 'Split'}`;
+      document.querySelectorAll('.rbw-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.rbw) === sdr.rbwMode));
 
       if (sdr.paused) return;
 
-      sdr.startMhz = f.startMhz;
+      const n = f.bins.length;
+      if (n !== sdr.numBins || f.startKhz !== sdr.startKhz || f.stepKhz !== sdr.stepKhz) {
+        sdr.startKhz = f.startKhz;
+        sdr.stepKhz = f.stepKhz;
+        resetSdrBuffers(n);
+      }
+
       sdr.bins = f.bins;
-      const copy = new Int8Array(f.bins);
-      sdr.wf.unshift(copy);
+      sdr.wf.unshift(new Float32Array(f.bins));
       if (sdr.wf.length > WF_ROWS) sdr.wf.pop();
 
       let peakIdx = 0;
       const sorted = Array.from(f.bins).sort((a, b) => a - b);
-      sdr.floorDbm = sorted[Math.floor(BINS / 4)];
-      for (let i = 1; i < BINS; i++) if (f.bins[i] > f.bins[peakIdx]) peakIdx = i;
-      $('sdrPeak').textContent = `Peak: ${sdr.startMhz + peakIdx} MHz (${f.bins[peakIdx]} dBm)`;
-      $('sdrFloor').textContent = `Floor: ${sdr.floorDbm} dBm`;
+      sdr.floorDbm = f.version >= 2 ? f.floorDbm : sorted[Math.floor(n / 5)];
+      for (let i = 1; i < n; i++) if (f.bins[i] > f.bins[peakIdx]) peakIdx = i;
+      const peakMhz = (sdr.startKhz + peakIdx * sdr.stepKhz) / 1000;
+      $('sdrPeak').textContent = `Peak: ${peakMhz.toFixed(2)} MHz (${f.bins[peakIdx].toFixed(1)} dBm)`;
+      $('sdrFloor').textContent = `Floor: ${sdr.floorDbm.toFixed(1)} dBm`;
+
+      if (!sdr.autoRangeInit && sdr.wf.length >= 4) {
+        sdr.autoRangeInit = true;
+        sdr.minDb = Math.max(-100, Math.min(-72, Math.floor(sdr.floorDbm - 2)));
+        sdr.maxDb = Math.max(sdr.minDb + 24, Math.min(-35, Math.ceil(sdr.floorDbm + 34)));
+        $('sdrMinRange').value = sdr.minDb; $('sdrMinLbl').textContent = sdr.minDb;
+        $('sdrMaxRange').value = sdr.maxDb; $('sdrMaxLbl').textContent = sdr.maxDb;
+      }
 
       const win = Math.min(sdr.wf.length, sdr.rmsWin);
-      const decay = sdr.peakDecay ? Math.max(0.04, Math.min(0.45, 1.5 / Math.max(4, sdr.fps))) : 0;
-      for (let i = 0; i < BINS; i++) {
+      const decay = sdr.peakDecay ? Math.max(0.05, Math.min(0.45, 1.4 / Math.max(4, sdr.fps))) : 0;
+      for (let i = 0; i < n; i++) {
         let sumMw = 0;
         for (let r = 0; r < win; r++) sumMw += Math.pow(10, sdr.wf[r][i] / 10);
-        sdr.avg[i] = Math.max(-96, Math.min(-45, 10 * Math.log10(Math.max(1e-12, sumMw / Math.max(1, win)))));
-        const v = Math.max(f.bins[i], sdr.avg[i]);
-        sdr.peak[i] = v >= sdr.peak[i] ? v : Math.max(sdr.avg[i], sdr.peak[i] - decay);
+        const rms = Math.max(-100, Math.min(-30, 10 * Math.log10(Math.max(1e-12, sumMw / Math.max(1, win)))));
+        sdr.avg[i] = rms;
+        const v = Math.max(f.bins[i], rms);
+        sdr.peak[i] = v >= sdr.peak[i] ? v : Math.max(rms, sdr.peak[i] - decay);
       }
       drawSdr();
     }
@@ -641,13 +712,15 @@
     const sdrWf = $('sdrWfCanvas');
     const sc = sdrSpec.getContext('2d');
     const wc = sdrWf.getContext('2d');
+    const wfOff = document.createElement('canvas');
+    let wfImg = null;
 
     function handleHover(canvas, evt) {
       const r = canvas.getBoundingClientRect();
       const x = ((evt.clientX - r.left) / r.width) * canvas.width;
-      const padL = 48, padR = 14, pw = canvas.width - padL - padR;
+      const padL = 52, padR = 44, pw = canvas.width - padL - padR;
       const frac = (x - padL) / pw;
-      sdr.hoverBin = (frac >= 0 && frac <= 1) ? Math.round(frac * (BINS - 1)) : -1;
+      sdr.hoverBin = (frac >= 0 && frac <= 1) ? Math.round(frac * (sdr.numBins - 1)) : -1;
       if (sdr.wf.length > 0) drawSdr();
     }
     sdrSpec.addEventListener('pointermove', (e) => handleHover(sdrSpec, e));
@@ -657,124 +730,196 @@
 
     function drawSdr() {
       const W = sdrSpec.width, H = sdrSpec.height;
-      const padL = 48, padR = 14, padT = 22, padB = 26;
+      const padL = 52, padR = 44, padT = 24, padB = 26;
       const pw = W - padL - padR, ph = H - padT - padB;
-      const fx = (mhz) => padL + ((mhz - sdr.startMhz) / (BINS - 1)) * pw;
-      const dy = (dbm) => padT + ph - ((Math.max(-96, Math.min(-45, dbm)) + 96) / 51) * ph;
+      const N = sdr.numBins;
+      const startMhz = sdr.startKhz / 1000;
+      const spanMhz = ((N - 1) * sdr.stepKhz) / 1000;
+      const endMhz = startMhz + spanMhz;
+      const dbSpan = Math.max(8, sdr.maxDb - sdr.minDb);
+      const fx = (mhz) => padL + ((mhz - startMhz) / Math.max(0.001, spanMhz)) * pw;
+      const bx = (i) => padL + (i / Math.max(1, N - 1)) * pw;
+      const dy = (dbm) => padT + ph - ((Math.max(sdr.minDb, Math.min(sdr.maxDb, dbm)) - sdr.minDb) / dbSpan) * ph;
 
-      sc.fillStyle = '#080d16';
+      // Deep SDR++ navy-black canvas
+      sc.fillStyle = '#040712';
       sc.fillRect(0, 0, W, H);
 
-      const ch1 = rmsBandDbm(sdr.avg, 0, 21);
-      const ch6 = rmsBandDbm(sdr.avg, 25, 46);
-      const ch11 = rmsBandDbm(sdr.avg, 50, 71);
-
-      [['Ch 1', 2412, ch1, 'rgba(56,189,248,0.10)'], ['Ch 6', 2437, ch6, 'rgba(74,222,128,0.10)'], ['Ch 11', 2462, ch11, 'rgba(250,204,21,0.10)']].forEach(([lbl, c, db, col]) => {
-        sc.fillStyle = col;
-        sc.fillRect(fx(c - 10), padT, fx(c + 10) - fx(c - 10), ph);
-        sc.fillStyle = '#cbd5e1';
-        sc.font = '11px monospace';
-        sc.textAlign = 'center';
-        sc.fillText(`${lbl} (${db.toFixed(0)} dBm)`, fx(c), padT - 6);
+      // Subtle Wi-Fi Ch 1 / 6 / 11 band overlays when visible in current span
+      [
+        ['Ch 1', 2412, 'rgba(56,189,248,0.08)'],
+        ['Ch 6', 2437, 'rgba(74,222,128,0.08)'],
+        ['Ch 11', 2462, 'rgba(250,204,21,0.08)'],
+      ].forEach(([lbl, c, col]) => {
+        const x0 = Math.max(padL, fx(c - 10));
+        const x1 = Math.min(padL + pw, fx(c + 10));
+        if (x1 > x0 + 6) {
+          sc.fillStyle = col;
+          sc.fillRect(x0, padT, x1 - x0, ph);
+          if (c >= startMhz && c <= endMhz) {
+            const db = rmsBandDbmRange(sdr.avg, sdr.startKhz, sdr.stepKhz, c - 10, c + 10);
+            sc.fillStyle = '#94a3b8';
+            sc.font = '11px monospace';
+            sc.textAlign = 'center';
+            sc.fillText(`${lbl} (${db.toFixed(0)} dBm)`, fx(c), padT - 7);
+          }
+        }
       });
+
+      // BLE Advertising channel vertical markers (37 / 38 / 39)
       [2402, 2426, 2480].forEach((f, idx) => {
-        sc.strokeStyle = 'rgba(192,132,252,0.45)';
-        sc.beginPath(); sc.moveTo(fx(f), padT); sc.lineTo(fx(f), padT + ph); sc.stroke();
-        sc.fillStyle = '#d8b4fe'; sc.font = '10px monospace';
-        sc.fillText(`BLE${37 + idx}`, fx(f), padT + 11);
+        if (f >= startMhz && f <= endMhz) {
+          const x = fx(f);
+          sc.strokeStyle = 'rgba(192,132,252,0.38)';
+          sc.lineWidth = 1;
+          sc.setLineDash([3, 3]);
+          sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
+          sc.setLineDash([]);
+          sc.fillStyle = '#d8b4fe'; sc.font = '10px monospace'; sc.textAlign = 'center';
+          sc.fillText(`BLE${37 + idx}`, x, padT + 12);
+        }
       });
 
-      sc.strokeStyle = 'rgba(51,65,85,0.45)';
+      // Horizontal dB graticule (auto-spaced every 5 or 10 dB)
+      const dbStep = dbSpan <= 25 ? 5 : 10;
+      const firstDb = Math.ceil(sdr.minDb / dbStep) * dbStep;
+      sc.strokeStyle = 'rgba(56,78,118,0.38)';
       sc.fillStyle = '#64748b';
+      sc.font = '11px monospace';
       sc.textAlign = 'right';
-      [-50, -60, -70, -80, -90].forEach((d) => {
+      for (let d = firstDb; d <= sdr.maxDb; d += dbStep) {
         const y = dy(d);
         sc.beginPath(); sc.moveTo(padL, y); sc.lineTo(padL + pw, y); sc.stroke();
-        sc.fillText(String(d), padL - 6, y + 4);
-      });
+        sc.fillText(`${d}`, padL - 7, y + 4);
+      }
 
-      // Peak-to-avg ribbon
+      // Vertical frequency ticks
+      const fStep = spanMhz > 50 ? 10 : (spanMhz > 18 ? 5 : (spanMhz > 7 ? 2 : 1));
+      const firstF = Math.ceil(startMhz / fStep) * fStep;
+      sc.textAlign = 'center';
+      for (let f = firstF; f <= endMhz + 0.001; f += fStep) {
+        const x = fx(f);
+        sc.strokeStyle = 'rgba(56,78,118,0.22)';
+        sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
+        sc.fillStyle = '#94a3b8';
+        sc.fillText(spanMhz <= 10 ? f.toFixed(1) : String(Math.round(f)), x, H - 8);
+      }
+
+      // SDR++ signature vertical multi-stop gradient fill under smoothed FFT curve
+      const grad = sc.createLinearGradient(0, padT, 0, padT + ph);
+      grad.addColorStop(0.00, 'rgba(255, 235, 0, 0.55)');
+      grad.addColorStop(0.35, 'rgba(0, 210, 255, 0.45)');
+      grad.addColorStop(0.75, 'rgba(0, 72, 210, 0.30)');
+      grad.addColorStop(1.00, 'rgba(0, 12, 60, 0.08)');
+      sc.fillStyle = grad;
+      sc.beginPath();
+      sc.moveTo(bx(0), padT + ph);
+      for (let i = 0; i < N; i++) sc.lineTo(bx(i), dy(sdr.avg[i]));
+      sc.lineTo(bx(N - 1), padT + ph);
+      sc.closePath();
+      sc.fill();
+
+      // Peak-hold subtle gold ribbon + trace
       if (sdr.showPeak) {
-        sc.fillStyle = 'rgba(250,204,21,0.12)';
+        sc.fillStyle = 'rgba(250,204,21,0.09)';
         sc.beginPath();
-        for (let i = 0; i < BINS; i++) {
-          const x = fx(sdr.startMhz + i), y = dy(sdr.peak[i]);
+        for (let i = 0; i < N; i++) {
+          const x = bx(i), y = dy(sdr.peak[i]);
           i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
         }
-        for (let i = BINS - 1; i >= 0; i--) sc.lineTo(fx(sdr.startMhz + i), dy(sdr.avg[i]));
+        for (let i = N - 1; i >= 0; i--) sc.lineTo(bx(i), dy(sdr.avg[i]));
         sc.closePath(); sc.fill();
-      }
 
-      // Avg filled area
-      sc.fillStyle = 'rgba(56,189,248,0.22)';
-      sc.beginPath();
-      sc.moveTo(fx(sdr.startMhz), padT + ph);
-      for (let i = 0; i < BINS; i++) sc.lineTo(fx(sdr.startMhz + i), dy(sdr.avg[i]));
-      sc.lineTo(fx(sdr.startMhz + BINS - 1), padT + ph);
-      sc.closePath(); sc.fill();
-
-      // Live burst sparks
-      for (let i = 0; i < BINS; i++) {
-        if (sdr.bins[i] > sdr.avg[i] + 3) {
-          const x = fx(sdr.startMhz + i);
-          const [r, g, b] = mapColor(sdr.bins[i], sdr.floorDbm);
-          sc.strokeStyle = `rgba(${r},${g},${b},0.7)`;
-          sc.lineWidth = 2;
-          sc.beginPath(); sc.moveTo(x, dy(sdr.avg[i])); sc.lineTo(x, dy(sdr.bins[i])); sc.stroke();
-          sc.fillStyle = '#f8fafc';
-          sc.beginPath(); sc.arc(x, dy(sdr.bins[i]), 2.2, 0, Math.PI * 2); sc.fill();
-        }
-      }
-
-      // Peak + Avg strokes
-      if (sdr.showPeak) {
-        sc.strokeStyle = '#facc15'; sc.lineWidth = 1.8;
+        sc.strokeStyle = 'rgba(250,204,21,0.82)'; sc.lineWidth = 1.25;
         sc.beginPath();
-        for (let i = 0; i < BINS; i++) {
-          const x = fx(sdr.startMhz + i), y = dy(sdr.peak[i]);
+        for (let i = 0; i < N; i++) {
+          const x = bx(i), y = dy(sdr.peak[i]);
           i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
         }
         sc.stroke();
       }
-      sc.strokeStyle = '#38bdf8'; sc.lineWidth = 2.2;
+
+      // Glowing SDR++ cyan FFT trace (double-pass soft glow + crisp bright core)
+      sc.strokeStyle = 'rgba(0, 210, 255, 0.35)'; sc.lineWidth = 4.0;
       sc.beginPath();
-      for (let i = 0; i < BINS; i++) {
-        const x = fx(sdr.startMhz + i), y = dy(sdr.avg[i]);
+      for (let i = 0; i < N; i++) {
+        const x = bx(i), y = dy(sdr.avg[i]);
         i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
       }
       sc.stroke();
+      sc.strokeStyle = '#7dd3fc'; sc.lineWidth = 1.6;
+      sc.stroke();
 
-      sc.fillStyle = '#94a3b8'; sc.textAlign = 'center'; sc.font = '11px monospace';
-      for (let f = 2405; f <= 2480; f += 10) sc.fillText(String(f), fx(f), H - 8);
-
-      // Waterfall
-      const WW = sdrWf.width, WH = sdrWf.height;
-      wc.fillStyle = '#080d16'; wc.fillRect(0, 0, WW, WH);
-      const cellW = pw / BINS;
-      const cellH = (WH - 16) / WF_ROWS;
-      for (let r = 0; r < sdr.wf.length; r++) {
-        const row = sdr.wf[r];
-        for (let i = 0; i < BINS; i++) {
-          const [cr, cg, cb] = mapColor(row[i], sdr.floorDbm);
-          wc.fillStyle = `rgb(${cr},${cg},${cb})`;
-          wc.fillRect(padL + i * cellW, 8 + r * cellH, cellW + 0.8, cellH + 0.8);
+      // Instantaneous live burst tips (subtle crisp highlights above RMS)
+      for (let i = 0; i < N; i++) {
+        if (sdr.bins[i] > sdr.avg[i] + 3.5) {
+          const x = bx(i);
+          const [r, g, b] = mapColor(sdr.bins[i]);
+          sc.strokeStyle = `rgba(${r},${g},${b},0.65)`;
+          sc.lineWidth = 1.5;
+          sc.beginPath(); sc.moveTo(x, dy(sdr.avg[i])); sc.lineTo(x, dy(sdr.bins[i])); sc.stroke();
         }
       }
 
-      // Synced hover crosshair
-      if (sdr.hoverBin >= 0 && sdr.hoverBin < BINS) {
-        const f = sdr.startMhz + sdr.hoverBin;
-        const x = fx(f);
-        sc.strokeStyle = 'rgba(255,255,255,0.6)'; sc.lineWidth = 1;
-        sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
-        wc.strokeStyle = 'rgba(255,255,255,0.6)'; wc.lineWidth = 1;
-        wc.beginPath(); wc.moveTo(x, 8); wc.lineTo(x, WH - 8); wc.stroke();
+      // Right-hand SDR++ vertical palette colorbar legend
+      const cbX = padL + pw + 10, cbW = 12;
+      for (let py = 0; py < ph; py++) {
+        const idx = Math.round((1 - py / Math.max(1, ph - 1)) * 255) * 3;
+        sc.fillStyle = `rgb(${palLut[idx]},${palLut[idx + 1]},${palLut[idx + 2]})`;
+        sc.fillRect(cbX, padT + py, cbW, 1.5);
+      }
+      sc.strokeStyle = 'rgba(148,163,184,0.35)';
+      sc.strokeRect(cbX, padT, cbW, ph);
 
-        const tip = `${f} MHz | Live: ${sdr.bins[sdr.hoverBin]}  Avg: ${sdr.avg[sdr.hoverBin].toFixed(0)}  Peak: ${sdr.peak[sdr.hoverBin].toFixed(0)} dBm`;
+      // Smooth ImageData GPU-interpolated Waterfall (zero blocky rectangles!)
+      const WW = sdrWf.width, WH = sdrWf.height;
+      wc.fillStyle = '#040712';
+      wc.fillRect(0, 0, WW, WH);
+      if (sdr.wf.length > 0) {
+        if (wfOff.width !== N || wfOff.height !== WF_ROWS) {
+          wfOff.width = N;
+          wfOff.height = WF_ROWS;
+          wfImg = wfOff.getContext('2d').createImageData(N, WF_ROWS);
+        }
+        const data = wfImg.data;
+        const rows = sdr.wf.length;
+        for (let r = 0; r < WF_ROWS; r++) {
+          const row = r < rows ? sdr.wf[r] : null;
+          let p = r * N * 4;
+          if (!row) {
+            for (let i = 0; i < N; i++, p += 4) {
+              data[p] = 4; data[p + 1] = 7; data[p + 2] = 18; data[p + 3] = 255;
+            }
+          } else {
+            for (let i = 0; i < N; i++, p += 4) {
+              const li = dbToLutIdx(row[i]) * 3;
+              data[p] = palLut[li];
+              data[p + 1] = palLut[li + 1];
+              data[p + 2] = palLut[li + 2];
+              data[p + 3] = 255;
+            }
+          }
+        }
+        wfOff.getContext('2d').putImageData(wfImg, 0, 0);
+        wc.imageSmoothingEnabled = true;
+        wc.imageSmoothingQuality = 'high';
+        wc.drawImage(wfOff, 0, 0, N, WF_ROWS, padL, 6, pw, WH - 12);
+      }
+
+      // Synced VFO hover crosshair + SDR++ tooltip
+      if (sdr.hoverBin >= 0 && sdr.hoverBin < N) {
+        const fMhz = (sdr.startKhz + sdr.hoverBin * sdr.stepKhz) / 1000;
+        const x = bx(sdr.hoverBin);
+        sc.strokeStyle = 'rgba(255,255,255,0.65)'; sc.lineWidth = 1;
+        sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
+        wc.strokeStyle = 'rgba(255,255,255,0.65)'; wc.lineWidth = 1;
+        wc.beginPath(); wc.moveTo(x, 6); wc.lineTo(x, WH - 6); wc.stroke();
+
+        const tip = `${fMhz.toFixed(2)} MHz | Live ${sdr.bins[sdr.hoverBin].toFixed(1)} | Avg ${sdr.avg[sdr.hoverBin].toFixed(1)} | Peak ${sdr.peak[sdr.hoverBin].toFixed(1)} dBm`;
         sc.font = '11px monospace';
         const tw = sc.measureText(tip).width + 18;
         const tx = Math.max(padL + 4, Math.min(padL + pw - tw - 4, x - tw / 2));
-        sc.fillStyle = 'rgba(15,23,42,0.92)';
+        sc.fillStyle = 'rgba(4,7,18,0.92)';
         sc.fillRect(tx, padT + 14, tw, 22);
         sc.strokeStyle = '#38bdf8'; sc.strokeRect(tx, padT + 14, tw, 22);
         sc.fillStyle = '#e2e8f0'; sc.textAlign = 'center';
@@ -1051,6 +1196,7 @@
           $('rflabPanel').classList.add('hidden');
           sdr.wf = [];
           sdr.peak.fill(-92);
+          sdr.autoRangeInit = false;
         } else {
           $('statusDot').className = 'dot rflab';
           $('statusText').textContent = 'RF Lab Mode';
@@ -1089,13 +1235,56 @@
     $('chkDecay').addEventListener('change', (e) => { sdr.peakDecay = e.target.checked; });
     document.querySelectorAll('.pal-btn').forEach((b) => b.addEventListener('click', () => {
       sdr.palette = b.dataset.pal;
+      rebuildPalLut();
       document.querySelectorAll('.pal-btn').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
+      if (sdr.wf.length > 0) drawSdr();
     }));
+    document.querySelectorAll('.span-btn').forEach((b) => b.addEventListener('click', () => {
+      const sk = Number(b.dataset.start);
+      const st = Number(b.dataset.step);
+      document.querySelectorAll('.span-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      client?.sdrTune(sk, st);
+    }));
+    document.querySelectorAll('.rbw-btn').forEach((b) => b.addEventListener('click', () => {
+      const m = Number(b.dataset.rbw);
+      document.querySelectorAll('.rbw-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      client?.sdrSetRbw(m);
+    }));
+    $('sdrMinRange').addEventListener('input', (e) => {
+      sdr.minDb = Number(e.target.value);
+      if (sdr.maxDb < sdr.minDb + 12) {
+        sdr.maxDb = sdr.minDb + 12;
+        $('sdrMaxRange').value = sdr.maxDb;
+        $('sdrMaxLbl').textContent = sdr.maxDb;
+      }
+      $('sdrMinLbl').textContent = sdr.minDb;
+      if (sdr.wf.length > 0) drawSdr();
+    });
+    $('sdrMaxRange').addEventListener('input', (e) => {
+      sdr.maxDb = Number(e.target.value);
+      if (sdr.minDb > sdr.maxDb - 12) {
+        sdr.minDb = sdr.maxDb - 12;
+        $('sdrMinRange').value = sdr.minDb;
+        $('sdrMinLbl').textContent = sdr.minDb;
+      }
+      $('sdrMaxLbl').textContent = sdr.maxDb;
+      if (sdr.wf.length > 0) drawSdr();
+    });
+    $('btnSdrAutoRange').addEventListener('click', () => {
+      sdr.minDb = Math.max(-100, Math.min(-72, Math.floor(sdr.floorDbm - 2)));
+      sdr.maxDb = Math.max(sdr.minDb + 24, Math.min(-35, Math.ceil(sdr.floorDbm + 34)));
+      $('sdrMinRange').value = sdr.minDb; $('sdrMinLbl').textContent = sdr.minDb;
+      $('sdrMaxRange').value = sdr.maxDb; $('sdrMaxLbl').textContent = sdr.maxDb;
+      if (sdr.wf.length > 0) drawSdr();
+    });
     document.querySelectorAll('.win-btn').forEach((b) => b.addEventListener('click', () => {
       sdr.rmsWin = Number(b.dataset.win);
       document.querySelectorAll('.win-btn').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
+      if (sdr.wf.length > 0) drawSdr();
     }));
     $('btnExitSdr').addEventListener('click', async () => {
       if (!client) return;
