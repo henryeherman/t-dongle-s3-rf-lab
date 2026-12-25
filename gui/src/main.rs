@@ -201,6 +201,14 @@ impl eframe::App for DongleApp {
             )
         };
 
+        let pending_sdr_actions = {
+            let mut st = self.worker.state.lock().unwrap();
+            std::mem::take(&mut st.pending_sdr_actions)
+        };
+        for act in pending_sdr_actions {
+            sdr_view::apply_sdr_ui_action(&mut self.sdr_ui, &sdr_snapshot, act);
+        }
+
         if self.follow_dongle {
             if let Some(dv) = dongle_view {
                 self.active_view = dv;
@@ -331,22 +339,24 @@ impl eframe::App for DongleApp {
                     });
                 });
 
-                ui.add_space(6.0);
-                let tabs_resp = ui.horizontal_wrapped(|ui| {
-                    for v in DisplayView::ALL_ORDERED {
-                        let selected = self.active_view == v;
-                        if ui.selectable_label(selected, v.label()).clicked() {
-                            self.active_view = v;
-                            self.worker.send(UiCommand::SetView(v));
+                if !(connected && device_mode == DeviceMode::Sdr) {
+                    ui.add_space(6.0);
+                    let tabs_resp = ui.horizontal_wrapped(|ui| {
+                        for v in DisplayView::ALL_ORDERED {
+                            let selected = self.active_view == v;
+                            if ui.selectable_label(selected, v.label()).clicked() {
+                                self.active_view = v;
+                                self.worker.send(UiCommand::SetView(v));
+                            }
                         }
-                    }
-                    ui.separator();
-                    ui.checkbox(&mut self.follow_dongle, "Follow BOOT button")
-                        .on_hover_text(
-                            "Automatically switch the HD view when you press BOOT on the dongle",
-                        );
-                });
-                self.ui_regions.register("view_tabs", tabs_resp.response.rect);
+                        ui.separator();
+                        ui.checkbox(&mut self.follow_dongle, "Follow BOOT button")
+                            .on_hover_text(
+                                "Automatically switch the HD view when you press BOOT on the dongle",
+                            );
+                    });
+                    self.ui_regions.register("view_tabs", tabs_resp.response.rect);
+                }
 
                 if let Some(err) = &last_error {
                     ui.add_space(4.0);
@@ -372,6 +382,13 @@ impl eframe::App for DongleApp {
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    if connected && device_mode == DeviceMode::Sdr {
+                        let w = self.worker.clone();
+                        sdr_view::draw_sdr_sidebar(ui, &sdr_snapshot, &mut self.sdr_ui, &|cmd| {
+                            w.send(cmd);
+                        });
+                        return;
+                    }
                     // 1. Live Hardware 160x80 LCD Mirror (2x crisp bezel)
                     ui.horizontal(|ui| {
                         ui.strong("Live Hardware LCD (160×80)");

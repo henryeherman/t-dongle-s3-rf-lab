@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::proto::DisplayView;
+use crate::sdr_view::{SdrPalette, SdrUiAction};
 use crate::tutor_overlay::{HighlightOverlay, HighlightTarget};
 use crate::worker::{DeviceMode, SharedState, UiCommand, WorkerHandle};
 
@@ -60,7 +61,7 @@ fn format_status_json(st: &SharedState) -> String {
     };
     let highlight_active = st.tutor.highlight.is_some();
     format!(
-        "{{\"ok\":true,\"connected\":{},\"device_mode\":{},\"active_port\":{},\"busy_note\":{},\"last_error\":{},\"sd_notice\":{},\"ota_notice\":{},\"uptime_ms\":{},\"view\":{},\"usb_drive_mode\":{},\"sd_mounted\":{},\"ipv4\":{},\"sdr\":{{\"seq\":{},\"fps\":{:.1},\"rx_gain\":{},\"lcd_mode\":{},\"peak_freq_mhz\":{},\"peak_dbm\":{},\"floor_dbm\":{},\"paused\":{}}},\"tutor\":{{\"highlight_active\":{},\"card_active\":{},\"acked\":{},\"seq\":{}}},\"studio_events_count\":{},\"device_logs_count\":{}}}",
+        "{{\"ok\":true,\"connected\":{},\"device_mode\":{},\"active_port\":{},\"busy_note\":{},\"last_error\":{},\"sd_notice\":{},\"ota_notice\":{},\"uptime_ms\":{},\"view\":{},\"usb_drive_mode\":{},\"sd_mounted\":{},\"ipv4\":{},\"sdr\":{{\"seq\":{},\"fps\":{:.1},\"start_khz\":{},\"step_khz\":{},\"rbw_mode\":{},\"rx_gain\":{},\"lcd_mode\":{},\"peak_freq_mhz\":{},\"peak_dbm\":{},\"floor_dbm\":{},\"paused\":{}}},\"tutor\":{{\"highlight_active\":{},\"card_active\":{},\"acked\":{},\"seq\":{}}},\"studio_events_count\":{},\"device_logs_count\":{}}}",
         st.connected,
         json_escape(mode),
         json_escape(&st.active_port),
@@ -75,6 +76,9 @@ fn format_status_json(st: &SharedState) -> String {
         json_escape(ipv4),
         st.sdr.seq,
         st.sdr.fps,
+        st.sdr.start_khz,
+        st.sdr.step_khz,
+        st.sdr.rbw_mode,
         st.sdr.rx_gain,
         st.sdr.lcd_mode,
         st.sdr.peak_freq_mhz,
@@ -210,6 +214,118 @@ fn handle_command(
         "sdr-resume" => {
             worker.send(UiCommand::SdrSetPaused(false));
             "{\"ok\":true,\"action\":\"sdr-resume\"}".to_string()
+        }
+        "sdr-tune" => {
+            let rest = trimmed.strip_prefix("sdr-tune").unwrap_or("").trim();
+            let toks: Vec<&str> = rest.split_whitespace().collect();
+            if toks.len() >= 2 {
+                if let (Ok(sk), Ok(st)) = (toks[0].parse::<u32>(), toks[1].parse::<u32>()) {
+                    worker.send(UiCommand::SdrTune { start_khz: sk, step_khz: st });
+                    return format!("{{\"ok\":true,\"action\":\"sdr-tune\",\"start_khz\":{sk},\"step_khz\":{st}}}");
+                }
+            }
+            "{\"ok\":false,\"error\":\"usage: sdr-tune <start_khz> <step_khz>\"}".to_string()
+        }
+        "sdr-span" => {
+            let preset = match arg.unwrap_or("").to_ascii_lowercase().as_str() {
+                "80m" | "full" => Some((2_402_000u32, 500u32)),
+                "40m" => Some((2_417_000, 250)),
+                "ch1" => Some((2_402_000, 125)),
+                "ch6" | "20m" => Some((2_427_000, 125)),
+                "ch11" => Some((2_452_000, 125)),
+                "ble37" => Some((2_400_000, 32)),
+                "ble38" | "5m" => Some((2_423_500, 32)),
+                "ble39" => Some((2_477_500, 32)),
+                _ => None,
+            };
+            if let Some((sk, st)) = preset {
+                worker.send(UiCommand::SdrTune { start_khz: sk, step_khz: st });
+                format!("{{\"ok\":true,\"action\":\"sdr-span\",\"start_khz\":{sk},\"step_khz\":{st}}}")
+            } else {
+                "{\"ok\":false,\"error\":\"usage: sdr-span <80m|40m|ch1|ch6|ch11|ble37|ble38|ble39>\"}".to_string()
+            }
+        }
+        "sdr-rbw" => {
+            let mode = match arg.unwrap_or("").to_ascii_lowercase().as_str() {
+                "0" | "narrow" => Some(0u8),
+                "1" | "med" | "medium" => Some(1u8),
+                "2" | "wide" => Some(2u8),
+                _ => None,
+            };
+            if let Some(m) = mode {
+                worker.send(UiCommand::SdrSetRbw(m));
+                format!("{{\"ok\":true,\"action\":\"sdr-rbw\",\"rbw_mode\":{m}}}")
+            } else {
+                "{\"ok\":false,\"error\":\"usage: sdr-rbw <narrow|med|wide|0|1|2>\"}".to_string()
+            }
+        }
+        "sdr-palette" => {
+            if let Some(p) = arg.and_then(SdrPalette::from_name) {
+                if let Ok(mut st) = state.lock() {
+                    st.pending_sdr_actions.push(SdrUiAction::SetPalette(p));
+                }
+                format!("{{\"ok\":true,\"action\":\"sdr-palette\",\"palette\":{}}}", json_escape(p.label()))
+            } else {
+                "{\"ok\":false,\"error\":\"usage: sdr-palette <sdrpp|inferno|turbo|plasma|viridis>\"}".to_string()
+            }
+        }
+        "sdr-range" => {
+            let rest = trimmed.strip_prefix("sdr-range").unwrap_or("").trim();
+            if rest.eq_ignore_ascii_case("auto") {
+                if let Ok(mut st) = state.lock() {
+                    st.pending_sdr_actions.push(SdrUiAction::AutoRange);
+                }
+                "{\"ok\":true,\"action\":\"sdr-range\",\"mode\":\"auto\"}".to_string()
+            } else {
+                let toks: Vec<&str> = rest.split_whitespace().collect();
+                if toks.len() >= 2 {
+                    if let (Ok(min_db), Ok(max_db)) = (toks[0].parse::<f32>(), toks[1].parse::<f32>()) {
+                        if let Ok(mut st) = state.lock() {
+                            st.pending_sdr_actions.push(SdrUiAction::SetRange { min_db, max_db });
+                        }
+                        return format!("{{\"ok\":true,\"action\":\"sdr-range\",\"min_db\":{min_db},\"max_db\":{max_db}}}");
+                    }
+                }
+                "{\"ok\":false,\"error\":\"usage: sdr-range <auto | min_db max_db>\"}".to_string()
+            }
+        }
+        "sdr-baseline" => {
+            let act = match arg.unwrap_or("").to_ascii_lowercase().as_str() {
+                "capture" => Some(SdrUiAction::CaptureBaseline),
+                "on" => Some(SdrUiAction::SetBaselineEnabled(true)),
+                "off" => Some(SdrUiAction::SetBaselineEnabled(false)),
+                "clear" => Some(SdrUiAction::ClearBaseline),
+                _ => None,
+            };
+            if let Some(a) = act {
+                if let Ok(mut st) = state.lock() {
+                    st.pending_sdr_actions.push(a);
+                }
+                format!("{{\"ok\":true,\"action\":\"sdr-baseline\",\"op\":{}}}", json_escape(arg.unwrap_or("")))
+            } else {
+                "{\"ok\":false,\"error\":\"usage: sdr-baseline <capture|on|off|clear>\"}".to_string()
+            }
+        }
+        "sdr-marker" => {
+            let rest = trimmed.strip_prefix("sdr-marker").unwrap_or("").trim();
+            if rest.eq_ignore_ascii_case("clear") {
+                if let Ok(mut st) = state.lock() {
+                    st.pending_sdr_actions.push(SdrUiAction::SetMarkers { m1: None, m2: None });
+                }
+                "{\"ok\":true,\"action\":\"sdr-marker\",\"cleared\":true}".to_string()
+            } else {
+                let toks: Vec<&str> = rest.split_whitespace().collect();
+                let m1 = toks.first().and_then(|s| s.parse::<f32>().ok());
+                let m2 = toks.get(1).and_then(|s| s.parse::<f32>().ok());
+                if m1.is_some() {
+                    if let Ok(mut st) = state.lock() {
+                        st.pending_sdr_actions.push(SdrUiAction::SetMarkers { m1, m2 });
+                    }
+                    format!("{{\"ok\":true,\"action\":\"sdr-marker\",\"m1\":{:?},\"m2\":{:?}}}", m1, m2)
+                } else {
+                    "{\"ok\":false,\"error\":\"usage: sdr-marker <clear | m1_mhz [m2_mhz]>\"}".to_string()
+                }
+            }
         }
         "scan-wifi" => {
             worker.send(UiCommand::ScanWifi);
@@ -356,7 +472,7 @@ fn handle_command(
             "{\"ok\":true,\"action\":\"quit\"}".to_string()
         }
         "help" => {
-            "{\"ok\":true,\"commands\":[\"status\",\"logs [N]\",\"regions\",\"connect [port]\",\"disconnect\",\"enter-sdr\",\"exit-sdr\",\"enter-usb\",\"exit-usb\",\"view <name>\",\"sdr-gain <+|->\",\"sdr-mode\",\"sdr-reset-peaks\",\"sdr-pause\",\"sdr-resume\",\"scan-wifi\",\"scan-ble\",\"shell <cmd>\",\"highlight <region> [label]\",\"highlight-rect <x> <y> <w> <h> [label]\",\"highlight-freq <f0> <f1> [label]\",\"highlight-clear\",\"tutor <badge> | <title> | <body>\",\"tutor-clear\",\"quit\"]}".to_string()
+            "{\"ok\":true,\"commands\":[\"status\",\"logs [N]\",\"regions\",\"connect [port]\",\"disconnect\",\"enter-sdr\",\"exit-sdr\",\"enter-usb\",\"exit-usb\",\"view <name>\",\"sdr-gain <+|->\",\"sdr-mode\",\"sdr-reset-peaks\",\"sdr-pause\",\"sdr-resume\",\"sdr-tune <start_khz> <step_khz>\",\"sdr-span <80m|40m|ch1|ch6|ch11|ble37|ble38|ble39>\",\"sdr-rbw <narrow|med|wide>\",\"sdr-palette <sdrpp|inferno|turbo|plasma|viridis>\",\"sdr-range <auto|min max>\",\"sdr-baseline <capture|on|off|clear>\",\"sdr-marker <clear|m1 [m2]>\",\"scan-wifi\",\"scan-ble\",\"shell <cmd>\",\"highlight <region> [label]\",\"highlight-rect <x> <y> <w> <h> [label]\",\"highlight-freq <f0> <f1> [label]\",\"highlight-clear\",\"tutor <badge> | <title> | <body>\",\"tutor-clear\",\"quit\"]}".to_string()
         }
         other => format!(
             "{{\"ok\":false,\"error\":{}}}",

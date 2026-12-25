@@ -138,8 +138,67 @@
       grid-template-columns: 360px 1fr;
       gap: 16px;
     }
-    @media (max-width: 900px) {
-      .rflab-grid { grid-template-columns: 1fr; }
+    .sdr-layout {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .sdr-sidebar details {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 11px;
+      margin-bottom: 9px;
+    }
+    .sdr-sidebar summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 0.86rem;
+      color: #f8fafc;
+      user-select: none;
+      list-style: none;
+    }
+    .sdr-sidebar summary::-webkit-details-marker { display: none; }
+    .sdr-mod-body {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.82rem;
+    }
+    .sdr-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+    .sdr-sidebar button.ui-btn {
+      padding: 4px 8px;
+      font-size: 0.78rem;
+      border-radius: 6px;
+    }
+    .vfo-readout {
+      font-size: 1.18rem;
+      font-weight: 800;
+      color: var(--cyan);
+      letter-spacing: 0.02em;
+    }
+    .bm-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 3px 6px;
+      border-radius: 6px;
+      background: rgba(15,23,42,0.7);
+      border: 1px solid rgba(38,52,74,0.7);
+      cursor: pointer;
+      font-size: 0.78rem;
+    }
+    .bm-item:hover { border-color: var(--cyan); }
+    @media (max-width: 960px) {
+      .rflab-grid, .sdr-layout { grid-template-columns: 1fr; }
     }
     .controls-bar {
       display: flex;
@@ -243,63 +302,155 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- SDR SPECTRUM MODE UI                                                -->
+    <!-- SDR SPECTRUM MODE UI (SDR++ Sidebar + Interactive VFO/Markers)      -->
     <!-- =================================================================== -->
     <div id="sdrPanel" class="hidden">
-      <div class="controls-bar">
-        <strong style="color:var(--cyan);">📡 2.4 GHz HARDWARE SDR</strong>
-        <span id="sdrFps" class="mono" style="color:var(--green);font-weight:700;">0.0 FPS</span>
-        <span id="sdrPeak" class="mono" style="color:var(--yellow);">Peak: --</span>
-        <span id="sdrFloor" class="mono" style="color:var(--muted);">Floor: --</span>
-        <span style="color:var(--muted);font-size:0.84rem;">RX Gain:</span>
-        <button id="btnGainDown" class="ui-btn">−</button>
-        <span id="sdrGain" class="mono" style="font-weight:700;">60 dB</span>
-        <button id="btnGainUp" class="ui-btn">+</button>
-        <button id="btnSdrPause" class="ui-btn">⏸ Pause</button>
-        <button id="btnSdrResetPeaks" class="ui-btn">Reset Peaks</button>
-        <button id="btnSdrLcdMode" class="ui-btn">LCD Mode</button>
-        <button id="btnExitSdr" class="ui-btn" style="margin-left:auto;border-color:var(--yellow);color:var(--yellow);">↩ Return to RF Lab Mode</button>
+      <div class="controls-bar" style="padding:8px 14px;">
+        <span id="sdrVfoReadout" class="mono vfo-readout">2437.000 MHz</span>
+        <span style="color:var(--muted);font-size:0.8rem;margin-left:6px;">Span:</span>
+        <button class="ui-btn span-chip active" data-step="500">80M</button>
+        <button class="ui-btn span-chip" data-step="250">40M</button>
+        <button class="ui-btn span-chip" data-step="125">20M</button>
+        <button class="ui-btn span-chip" data-step="64">10M</button>
+        <button class="ui-btn span-chip" data-step="32">5M</button>
+        <button class="ui-btn span-chip" data-step="16">2.5M</button>
+        <span id="sdrFps" class="mono" style="color:var(--green);font-weight:700;margin-left:6px;">0.0 FPS</span>
+        <span id="sdrPeak" class="mono" style="color:var(--yellow);font-size:0.82rem;">Peak: --</span>
+        <span id="sdrFloor" class="mono" style="color:var(--muted);font-size:0.82rem;">Floor: --</span>
+        <span id="sdrSpurBadge" class="mono hidden" style="color:var(--green);font-size:0.78rem;font-weight:700;border:1px solid rgba(74,222,128,0.45);padding:1px 6px;border-radius:4px;">SPUR-ZERO</span>
+        <button id="btnExitSdr" class="ui-btn" style="margin-left:auto;border-color:var(--yellow);color:var(--yellow);">↩ Return to RF Lab</button>
       </div>
-      <div class="controls-bar" style="padding:7px 14px;">
-        <span style="font-size:0.83rem;color:var(--muted);">Palette:</span>
-        <button class="ui-btn pal-btn active" data-pal="sdrpp">SDR++ Classic</button>
-        <button class="ui-btn pal-btn" data-pal="inferno">Inferno</button>
-        <button class="ui-btn pal-btn" data-pal="turbo">Turbo</button>
-        <button class="ui-btn pal-btn" data-pal="plasma">Plasma</button>
-        <button class="ui-btn pal-btn" data-pal="viridis">Viridis</button>
-        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">Span:</span>
-        <button class="ui-btn span-btn active" data-start="2402000" data-step="500">Full 80M</button>
-        <button class="ui-btn span-btn" data-start="2402000" data-step="125">Ch 1 (20M)</button>
-        <button class="ui-btn span-btn" data-start="2427000" data-step="125">Ch 6 (20M)</button>
-        <button class="ui-btn span-btn" data-start="2452000" data-step="125">Ch 11 (20M)</button>
-        <button class="ui-btn span-btn" data-start="2423500" data-step="32">BLE 38 (5M)</button>
-        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">RBW:</span>
-        <button class="ui-btn rbw-btn active" data-rbw="0">Narrow</button>
-        <button class="ui-btn rbw-btn" data-rbw="1">Med</button>
-        <button class="ui-btn rbw-btn" data-rbw="2">Wide</button>
-      </div>
-      <div class="controls-bar" style="padding:6px 14px;">
-        <span style="font-size:0.83rem;color:var(--muted);">Avg:</span>
-        <button class="ui-btn win-btn" data-win="1">Raw</button>
-        <button class="ui-btn win-btn" data-win="6">6</button>
-        <button class="ui-btn win-btn active" data-win="16">16</button>
-        <button class="ui-btn win-btn" data-win="40">40</button>
-        <button class="ui-btn win-btn" data-win="90">90</button>
-        <span style="font-size:0.83rem;color:var(--muted);margin-left:8px;">Range:</span>
-        <label class="mono" style="font-size:0.78rem;color:var(--muted);">Min <input id="sdrMinRange" type="range" min="-100" max="-65" value="-94" style="width:76px;vertical-align:middle;" /> <span id="sdrMinLbl">-94</span></label>
-        <label class="mono" style="font-size:0.78rem;color:var(--muted);">Max <input id="sdrMaxRange" type="range" min="-80" max="-35" value="-56" style="width:76px;vertical-align:middle;" /> <span id="sdrMaxLbl">-56</span></label>
-        <button id="btnSdrAutoRange" class="ui-btn" style="font-size:0.78rem;">Auto Range</button>
-        <label style="font-size:0.83rem;margin-left:6px;"><input id="chkPeak" type="checkbox" checked /> Peak</label>
-        <label style="font-size:0.83rem;"><input id="chkDecay" type="checkbox" checked /> Decay</label>
-      </div>
-      <canvas id="sdrSpecCanvas" width="1220" height="310"></canvas>
-      <div style="height:6px;"></div>
-      <canvas id="sdrWfCanvas" width="1220" height="320"></canvas>
-      <div class="tab-doc" style="border-left-color:var(--purple);background:rgba(192,132,252,0.08);">
-        <strong>📡 How High-Res SDR2 Mode Works:</strong>
-        Sweeps the ESP32-S3 fractional-N PLL with a narrowed analog baseband filter (<strong>Narrow / Med / Wide RBW</strong>) and <strong>0.25 dB</strong> precision across 160 bins (500 kHz full-band down to 32 kHz BLE ultra-zoom!).
-        Use the <strong>Span</strong> buttons to zoom into Wi-Fi Ch 1 / 6 / 11 or BLE Ch 38, and tune <strong>Min/Max Range</strong> (or click <strong>Auto Range</strong>) just like <code>SDR++</code> to make weak signals glow against a deep-blue noise floor.
-        <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/sdr.html" target="_blank">Read the full SDR Guide →</a>
+
+      <div class="sdr-layout">
+        <!-- Left Collapsible SDR++ Modules Sidebar -->
+        <aside class="sdr-sidebar">
+          <details open>
+            <summary style="color:var(--cyan);">📡 Source &amp; Hardware</summary>
+            <div class="sdr-mod-body">
+              <div class="sdr-row">
+                <span style="color:var(--muted);">RX Gain:</span>
+                <button id="btnGainDown" class="ui-btn">−</button>
+                <span id="sdrGain" class="mono" style="font-weight:700;">60 dB</span>
+                <button id="btnGainUp" class="ui-btn">+</button>
+                <span id="sdrClipBadge" class="mono hidden" style="color:#f87171;font-weight:700;">CLIP!</span>
+              </div>
+              <div class="sdr-row">
+                <span style="color:var(--muted);">RBW LPF:</span>
+                <button class="ui-btn rbw-btn active" data-rbw="0">Narrow ~3M</button>
+                <button class="ui-btn rbw-btn" data-rbw="1">Med ~6M</button>
+                <button class="ui-btn rbw-btn" data-rbw="2">Wide 20M</button>
+              </div>
+              <div class="sdr-row">
+                <button id="btnSdrPause" class="ui-btn">⏸ Pause</button>
+                <button id="btnSdrResetPeaks" class="ui-btn">Reset Peaks</button>
+                <button id="btnSdrLcdMode" class="ui-btn">LCD: Split</button>
+              </div>
+            </div>
+          </details>
+
+          <details open>
+            <summary style="color:var(--purple);">🎨 Display &amp; Waterfall</summary>
+            <div class="sdr-mod-body">
+              <div class="sdr-row">
+                <button class="ui-btn pal-btn active" data-pal="sdrpp">SDR++ Classic</button>
+                <button class="ui-btn pal-btn" data-pal="inferno">Inferno</button>
+                <button class="ui-btn pal-btn" data-pal="turbo">Turbo</button>
+                <button class="ui-btn pal-btn" data-pal="plasma">Plasma</button>
+                <button class="ui-btn pal-btn" data-pal="viridis">Viridis</button>
+              </div>
+              <label class="mono" style="font-size:0.78rem;color:var(--muted);display:flex;justify-content:space-between;align-items:center;">
+                <span>Min dB</span>
+                <input id="sdrMinRange" type="range" min="-100" max="-65" value="-94" style="width:140px;" />
+                <span id="sdrMinLbl">-94</span>
+              </label>
+              <label class="mono" style="font-size:0.78rem;color:var(--muted);display:flex;justify-content:space-between;align-items:center;">
+                <span>Max dB</span>
+                <input id="sdrMaxRange" type="range" min="-80" max="-35" value="-56" style="width:140px;" />
+                <span id="sdrMaxLbl">-56</span>
+              </label>
+              <div class="sdr-row">
+                <button id="btnSdrAutoRange" class="ui-btn">Auto Range</button>
+                <span style="color:var(--muted);margin-left:4px;">Avg:</span>
+                <button class="ui-btn win-btn" data-win="1">Raw</button>
+                <button class="ui-btn win-btn" data-win="6">6</button>
+                <button class="ui-btn win-btn active" data-win="16">16</button>
+                <button class="ui-btn win-btn" data-win="40">40</button>
+                <button class="ui-btn win-btn" data-win="90">90</button>
+              </div>
+              <div class="sdr-row" style="font-size:0.8rem;">
+                <label><input id="chkPeak" type="checkbox" checked /> Peak</label>
+                <label><input id="chkDecay" type="checkbox" checked /> Decay</label>
+                <label><input id="chkWifiBands" type="checkbox" checked /> Wi-Fi</label>
+                <label><input id="chkBleMarkers" type="checkbox" checked /> BLE</label>
+                <label><input id="chkZigbeeBands" type="checkbox" /> Zigbee</label>
+              </div>
+            </div>
+          </details>
+
+          <details open>
+            <summary style="color:var(--green);">🧹 Spur Baseline (Zero Floor)</summary>
+            <div class="sdr-mod-body">
+              <div class="sdr-row">
+                <button id="btnCaptureBaseline" class="ui-btn green">Capture Baseline</button>
+                <label style="font-size:0.8rem;"><input id="chkSpurSub" type="checkbox" disabled /> Subtract Spurs</label>
+                <button id="btnClearBaseline" class="ui-btn">Clear</button>
+              </div>
+              <div id="sdrBaselineNote" style="font-size:0.76rem;color:var(--muted);">
+                Not calibrated (capture in quiet spectrum to zero out 2448/2480 MHz spurs)
+              </div>
+            </div>
+          </details>
+
+          <details open>
+            <summary style="color:var(--yellow);">📏 Delta Markers (M1 / M2)</summary>
+            <div class="sdr-mod-body">
+              <div class="sdr-row">
+                <span style="color:var(--muted);">Left-Click:</span>
+                <button id="btnClickVfo" class="ui-btn active">Tune VFO</button>
+                <button id="btnClickMarker" class="ui-btn">Drop M1/M2</button>
+              </div>
+              <div id="sdrM1Readout" class="mono" style="font-size:0.78rem;color:var(--yellow);">M1: --</div>
+              <div id="sdrM2Readout" class="mono" style="font-size:0.78rem;color:#f472b6;">M2: --</div>
+              <div id="sdrDeltaReadout" class="mono" style="font-size:0.78rem;color:var(--cyan);">Δf: -- | ΔdB: --</div>
+              <div class="sdr-row">
+                <button id="btnClearMarkers" class="ui-btn">Clear Markers</button>
+              </div>
+            </div>
+          </details>
+
+          <details>
+            <summary style="color:var(--cyan);">🔖 Frequency Manager</summary>
+            <div class="sdr-mod-body">
+              <div class="sdr-row">
+                <input id="bmNameInput" type="text" placeholder="Bookmark name..." style="flex:1;min-width:110px;padding:4px 7px;font-size:0.78rem;" />
+                <button id="btnSaveBm" class="ui-btn primary">+ Save</button>
+              </div>
+              <div id="sdrBookmarkList" style="display:flex;flex-direction:column;gap:4px;"></div>
+            </div>
+          </details>
+
+          <details open>
+            <summary style="color:var(--orange);">💾 Export &amp; Snapshot</summary>
+            <div class="sdr-mod-body">
+              <div class="sdr-row">
+                <button id="btnExportCsv" class="ui-btn">📄 Export CSV</button>
+                <button id="btnSavePng" class="ui-btn">📷 Save PNG</button>
+              </div>
+            </div>
+          </details>
+        </aside>
+
+        <!-- Right Interactive Spectrum + Waterfall Plots -->
+        <div style="min-width:0;">
+          <canvas id="sdrSpecCanvas" width="1120" height="320" style="cursor:crosshair;"></canvas>
+          <div style="height:6px;"></div>
+          <canvas id="sdrWfCanvas" width="1120" height="340" style="cursor:crosshair;"></canvas>
+          <div class="tab-doc" style="border-left-color:var(--purple);background:rgba(192,132,252,0.08);margin-top:8px;">
+            <strong>📡 SDR++ Controls:</strong>
+            <strong>Left-click</strong> tunes VFO (and centers zoomed spans) • <strong>Right-click / Shift+Click</strong> drops <strong>M1/M2</strong> delta markers • <strong>Scroll wheel</strong> zooms smoothly (80M → 2.5M) • <strong>Drag</strong> pans zoomed spans • <strong>Drag colorbar</strong> shifts dB offset.
+            <a href="https://henryeherman.github.io/t-dongle-s3-rf-lab/sdr.html" target="_blank">Read the full SDR Guide →</a>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -561,10 +712,31 @@
     // SDR++ High-Resolution Spectrum & Smooth ImageData Waterfall Renderer
     // -----------------------------------------------------------------------
     const WF_ROWS = 220;
+    const MIN_BAND_KHZ = 2400000;
+    const MAX_BAND_KHZ = 2485000;
+    const STEP_LADDER_KHZ = [500, 250, 125, 64, 32, 16];
+    const BUILTIN_BOOKMARKS = [
+      { name: 'Full 2.4 GHz (80M)', startKhz: 2402000, stepKhz: 500, rbw: 0, builtin: true },
+      { name: 'Wi-Fi Ch 1 (2412M)', startKhz: 2402000, stepKhz: 125, rbw: 0, builtin: true },
+      { name: 'Wi-Fi Ch 6 (2437M)', startKhz: 2427000, stepKhz: 125, rbw: 0, builtin: true },
+      { name: 'Wi-Fi Ch 11 (2462M)', startKhz: 2452000, stepKhz: 125, rbw: 0, builtin: true },
+      { name: 'BLE Adv 37 (2402M)', startKhz: 2400000, stepKhz: 32, rbw: 0, builtin: true },
+      { name: 'BLE Adv 38 (2426M)', startKhz: 2423500, stepKhz: 32, rbw: 0, builtin: true },
+      { name: 'BLE Adv 39 (2480M)', startKhz: 2477500, stepKhz: 32, rbw: 0, builtin: true },
+      { name: 'Zigbee Ch 15 (2425M)', startKhz: 2422500, stepKhz: 32, rbw: 0, builtin: true },
+    ];
+    function loadCustomBookmarks() {
+      try { return JSON.parse(localStorage.getItem('tdongle_sdr_bm') || '[]'); } catch (_) { return []; }
+    }
+    function saveCustomBookmarks(list) {
+      try { localStorage.setItem('tdongle_sdr_bm', JSON.stringify(list)); } catch (_) {}
+    }
+
     const sdr = {
       numBins: 160,
       startKhz: 2402000,
       stepKhz: 500,
+      vfoKhz: 2437000,
       rxGain: 60,
       lcdMode: 0,
       rbwMode: 0,
@@ -577,9 +749,22 @@
       rmsWin: 16,
       showPeak: true,
       peakDecay: true,
+      showWifi: true,
+      showBle: true,
+      showZigbee: false,
       minDb: -94,
       maxDb: -56,
       autoRangeInit: false,
+      clickModeMarkers: false,
+      m1Mhz: null,
+      m2Mhz: null,
+      nextIsM2: false,
+      baselineEnabled: false,
+      baselineOffsets: null,
+      baselineStartKhz: 0,
+      baselineStepKhz: 0,
+      lastTuneMs: 0,
+      customBookmarks: loadCustomBookmarks(),
       bins: new Float32Array(160).fill(-92),
       avg: new Float32Array(160).fill(-92),
       peak: new Float32Array(160).fill(-92),
@@ -587,6 +772,114 @@
       wf: [],
       hoverBin: -1,
     };
+
+    function clampStartKhz(sk, stepKhz, n) {
+      const spanKhz = (n - 1) * stepKhz;
+      const maxStart = Math.max(MIN_BAND_KHZ, MAX_BAND_KHZ - spanKhz);
+      return Math.max(MIN_BAND_KHZ, Math.min(maxStart, Math.round(sk)));
+    }
+    function baselineMatches() {
+      return Boolean(
+        sdr.baselineOffsets &&
+        sdr.baselineOffsets.length === sdr.numBins &&
+        sdr.baselineStartKhz === sdr.startKhz &&
+        sdr.baselineStepKhz === sdr.stepKhz
+      );
+    }
+    function spurOffset(i) {
+      return (sdr.baselineEnabled && baselineMatches()) ? (sdr.baselineOffsets[i] || 0) : 0;
+    }
+    function updateBaselineUi() {
+      const match = baselineMatches();
+      $('chkSpurSub').disabled = !match;
+      $('chkSpurSub').checked = sdr.baselineEnabled && match;
+      $('sdrSpurBadge').classList.toggle('hidden', !(sdr.baselineEnabled && match));
+      if (sdr.baselineEnabled && match) {
+        let mx = 0;
+        for (let i = 0; i < sdr.baselineOffsets.length; i++) if (sdr.baselineOffsets[i] > mx) mx = sdr.baselineOffsets[i];
+        $('sdrBaselineNote').textContent = `Active (max spur -${mx.toFixed(1)} dB neutralized)`;
+      } else if (sdr.baselineOffsets && !match) {
+        $('sdrBaselineNote').textContent = 'Span changed — recapture baseline for this span';
+      } else {
+        $('sdrBaselineNote').textContent = 'Not calibrated (capture in quiet spectrum to zero out 2448/2480 MHz spurs)';
+      }
+    }
+    function placeMarker(fMhz) {
+      if (!sdr.nextIsM2 || sdr.m1Mhz === null) {
+        sdr.m1Mhz = fMhz;
+        sdr.nextIsM2 = true;
+      } else {
+        sdr.m2Mhz = fMhz;
+        sdr.nextIsM2 = false;
+      }
+      updateMarkersUi();
+      if (sdr.wf.length > 0) drawSdr();
+    }
+    function freqToBin(fMhz) {
+      const idx = Math.round((fMhz * 1000 - sdr.startKhz) / Math.max(1, sdr.stepKhz));
+      return (idx >= 0 && idx < sdr.numBins) ? idx : -1;
+    }
+    function updateMarkersUi() {
+      const fmt = (f) => {
+        if (f === null) return { txt: '--', db: null };
+        const b = freqToBin(f);
+        if (b < 0) return { txt: `${f.toFixed(2)} MHz (off-span)`, db: null };
+        const db = Math.max(-100, sdr.avg[b] - spurOffset(b));
+        return { txt: `${f.toFixed(2)} MHz (${db.toFixed(1)} dBm)`, db };
+      };
+      const r1 = fmt(sdr.m1Mhz), r2 = fmt(sdr.m2Mhz);
+      $('sdrM1Readout').textContent = `M1: ${r1.txt}`;
+      $('sdrM2Readout').textContent = `M2: ${r2.txt}`;
+      if (sdr.m1Mhz !== null && sdr.m2Mhz !== null) {
+        const df = Math.abs(sdr.m2Mhz - sdr.m1Mhz);
+        const ddb = (r1.db !== null && r2.db !== null) ? `${(r2.db - r1.db) >= 0 ? '+' : ''}${(r2.db - r1.db).toFixed(1)} dB` : '--';
+        const corr = new Float32Array(sdr.numBins);
+        for (let i = 0; i < sdr.numBins; i++) corr[i] = Math.max(-100, sdr.avg[i] - spurOffset(i));
+        const bp = rmsBandDbmRange(corr, sdr.startKhz, sdr.stepKhz, Math.min(sdr.m1Mhz, sdr.m2Mhz), Math.max(sdr.m1Mhz, sdr.m2Mhz));
+        $('sdrDeltaReadout').textContent = `Δf: ${df.toFixed(2)} MHz | ΔdB: ${ddb} | Band: ${bp.toFixed(1)} dBm`;
+      } else {
+        $('sdrDeltaReadout').textContent = 'Δf: -- | ΔdB: --';
+      }
+    }
+    function tuneSdr(startKhz, stepKhz, vfoKhz = null) {
+      const sk = stepKhz >= 500 ? 2402000 : clampStartKhz(startKhz, stepKhz, sdr.numBins);
+      if (vfoKhz !== null) sdr.vfoKhz = vfoKhz;
+      else sdr.vfoKhz = sk + Math.round(((sdr.numBins - 1) * stepKhz) / 2);
+      $('sdrVfoReadout').textContent = `${(sdr.vfoKhz / 1000).toFixed(3)} MHz`;
+      client?.sdrTune(sk, stepKhz);
+    }
+    function renderBookmarks() {
+      const box = $('sdrBookmarkList');
+      box.innerHTML = '';
+      const all = [...BUILTIN_BOOKMARKS, ...sdr.customBookmarks];
+      all.forEach((bm, idx) => {
+        const row = document.createElement('div');
+        row.className = 'bm-item';
+        const span = document.createElement('span');
+        span.textContent = bm.name;
+        row.appendChild(span);
+        row.addEventListener('click', () => {
+          tuneSdr(bm.startKhz, bm.stepKhz);
+          if (bm.rbw !== undefined && bm.rbw !== null) client?.sdrSetRbw(bm.rbw);
+        });
+        if (!bm.builtin) {
+          const del = document.createElement('button');
+          del.className = 'ui-btn';
+          del.textContent = '×';
+          del.style.padding = '1px 6px';
+          del.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const ci = idx - BUILTIN_BOOKMARKS.length;
+            sdr.customBookmarks.splice(ci, 1);
+            saveCustomBookmarks(sdr.customBookmarks);
+            renderBookmarks();
+          });
+          row.appendChild(del);
+        }
+        box.appendChild(row);
+      });
+    }
+    renderBookmarks();
 
     const PALETTES = {
       sdrpp:   [[0.00, [0,0,28]], [0.22, [0,20,160]], [0.46, [0,196,255]], [0.70, [255,235,0]], [0.88, [255,36,0]], [1.00, [255,255,255]]],
@@ -674,6 +967,13 @@
         sdr.startKhz = f.startKhz;
         sdr.stepKhz = f.stepKhz;
         resetSdrBuffers(n);
+        const endKhz = sdr.startKhz + (n - 1) * sdr.stepKhz;
+        if (sdr.vfoKhz < sdr.startKhz || sdr.vfoKhz > endKhz) {
+          sdr.vfoKhz = sdr.startKhz + Math.round(((n - 1) * sdr.stepKhz) / 2);
+        }
+        $('sdrVfoReadout').textContent = `${(sdr.vfoKhz / 1000).toFixed(3)} MHz`;
+        document.querySelectorAll('.span-chip').forEach((b) => b.classList.toggle('active', Number(b.dataset.step) === sdr.stepKhz));
+        updateBaselineUi();
       }
 
       sdr.bins = f.bins;
@@ -687,6 +987,7 @@
       const peakMhz = (sdr.startKhz + peakIdx * sdr.stepKhz) / 1000;
       $('sdrPeak').textContent = `Peak: ${peakMhz.toFixed(2)} MHz (${f.bins[peakIdx].toFixed(1)} dBm)`;
       $('sdrFloor').textContent = `Floor: ${sdr.floorDbm.toFixed(1)} dBm`;
+      $('sdrClipBadge').classList.toggle('hidden', f.bins[peakIdx] < -40.0);
 
       if (!sdr.autoRangeInit && sdr.wf.length >= 4) {
         sdr.autoRangeInit = true;
@@ -706,6 +1007,7 @@
         const v = Math.max(f.bins[i], rms);
         sdr.peak[i] = v >= sdr.peak[i] ? v : Math.max(rms, sdr.peak[i] - decay);
       }
+      if (sdr.m1Mhz !== null || sdr.m2Mhz !== null) updateMarkersUi();
       drawSdr();
     }
 
@@ -715,19 +1017,147 @@
     const wc = sdrWf.getContext('2d');
     const wfOff = document.createElement('canvas');
     let wfImg = null;
+    let dragMode = null; // 'pan' | 'colorbar' | null
+    let dragStartX = 0, dragStartY = 0, dragStartKhz = 0, dragStartMin = -94, dragStartMax = -56;
+    let dragMoved = false;
 
-    function handleHover(canvas, evt) {
-      const r = canvas.getBoundingClientRect();
-      const x = ((evt.clientX - r.left) / r.width) * canvas.width;
-      const padL = 52, padR = 44, pw = canvas.width - padL - padR;
-      const frac = (x - padL) / pw;
-      sdr.hoverBin = (frac >= 0 && frac <= 1) ? Math.round(frac * (sdr.numBins - 1)) : -1;
-      if (sdr.wf.length > 0) drawSdr();
+    function canvasPlotMetrics(canvas) {
+      const padL = 52, padR = 44, padT = 24, padB = 26;
+      const pw = canvas.width - padL - padR, ph = canvas.height - padT - padB;
+      return { padL, padR, padT, padB, pw, ph, cbX: padL + pw + 8, cbW: 18 };
     }
-    sdrSpec.addEventListener('pointermove', (e) => handleHover(sdrSpec, e));
-    sdrWf.addEventListener('pointermove', (e) => handleHover(sdrWf, e));
-    sdrSpec.addEventListener('pointerleave', () => { sdr.hoverBin = -1; });
-    sdrWf.addEventListener('pointerleave', () => { sdr.hoverBin = -1; });
+    function eventCoords(canvas, evt) {
+      const r = canvas.getBoundingClientRect();
+      return {
+        x: ((evt.clientX - r.left) / r.width) * canvas.width,
+        y: ((evt.clientY - r.top) / r.height) * canvas.height,
+      };
+    }
+
+    function attachSdrCanvasGestures(canvas, isSpec) {
+      canvas.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const { x } = eventCoords(canvas, e);
+        const m = canvasPlotMetrics(canvas);
+        const frac = (x - m.padL) / m.pw;
+        if (frac >= 0 && frac <= 1) {
+          const fMhz = (sdr.startKhz + frac * (sdr.numBins - 1) * sdr.stepKhz) / 1000;
+          placeMarker(fMhz);
+        }
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        const { x, y } = eventCoords(canvas, e);
+        const m = canvasPlotMetrics(canvas);
+        dragStartX = x; dragStartY = y; dragMoved = false;
+        if (isSpec && x >= m.cbX - 4 && x <= m.cbX + m.cbW + 6 && y >= m.padT && y <= m.padT + m.ph) {
+          dragMode = 'colorbar';
+          dragStartMin = sdr.minDb; dragStartMax = sdr.maxDb;
+          canvas.setPointerCapture(e.pointerId);
+        } else if (x >= m.padL && x <= m.padL + m.pw) {
+          dragMode = 'pan';
+          dragStartKhz = sdr.startKhz;
+          canvas.setPointerCapture(e.pointerId);
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        const { x, y } = eventCoords(canvas, e);
+        const m = canvasPlotMetrics(canvas);
+        if (dragMode === 'colorbar') {
+          const dy = y - dragStartY;
+          if (Math.abs(dy) > 2) dragMoved = true;
+          const span = dragStartMax - dragStartMin;
+          const ddb = (dy / m.ph) * span;
+          sdr.minDb = Math.max(-100, Math.min(-65, Math.round(dragStartMin + ddb)));
+          sdr.maxDb = Math.max(sdr.minDb + 12, Math.min(-35, Math.round(sdr.minDb + span)));
+          sdr.autoRangeInit = true;
+          $('sdrMinRange').value = sdr.minDb; $('sdrMinLbl').textContent = sdr.minDb;
+          $('sdrMaxRange').value = sdr.maxDb; $('sdrMaxLbl').textContent = sdr.maxDb;
+          if (sdr.wf.length > 0) drawSdr();
+          return;
+        }
+        if (dragMode === 'pan' && sdr.stepKhz < 500) {
+          const dx = x - dragStartX;
+          if (Math.abs(dx) > 5) {
+            dragMoved = true;
+            const now = performance.now();
+            if (now - sdr.lastTuneMs >= 130) {
+              sdr.lastTuneMs = now;
+              const spanKhz = (sdr.numBins - 1) * sdr.stepKhz;
+              const deltaKhz = -(dx / m.pw) * spanKhz;
+              tuneSdr(dragStartKhz + deltaKhz, sdr.stepKhz);
+            }
+          }
+          return;
+        }
+        const frac = (x - m.padL) / m.pw;
+        sdr.hoverBin = (frac >= 0 && frac <= 1) ? Math.round(frac * (sdr.numBins - 1)) : -1;
+        if (sdr.wf.length > 0) drawSdr();
+      });
+
+      canvas.addEventListener('pointerup', (e) => {
+        const wasMode = dragMode;
+        dragMode = null;
+        if (e.button !== 0 || dragMoved || wasMode === 'colorbar') return;
+        const { x } = eventCoords(canvas, e);
+        const m = canvasPlotMetrics(canvas);
+        const frac = (x - m.padL) / m.pw;
+        if (frac < 0 || frac > 1) return;
+        const fKhz = Math.round(sdr.startKhz + frac * (sdr.numBins - 1) * sdr.stepKhz);
+        if (e.shiftKey || sdr.clickModeMarkers) {
+          placeMarker(fKhz / 1000);
+        } else {
+          sdr.vfoKhz = fKhz;
+          $('sdrVfoReadout').textContent = `${(sdr.vfoKhz / 1000).toFixed(3)} MHz`;
+          if (sdr.stepKhz < 500) {
+            const spanKhz = (sdr.numBins - 1) * sdr.stepKhz;
+            tuneSdr(fKhz - spanKhz / 2, sdr.stepKhz, fKhz);
+          } else if (sdr.wf.length > 0) {
+            drawSdr();
+          }
+        }
+      });
+
+      canvas.addEventListener('pointerleave', () => { if (!dragMode) sdr.hoverBin = -1; });
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const { x, y } = eventCoords(canvas, e);
+        const m = canvasPlotMetrics(canvas);
+        if (isSpec && x >= m.cbX - 4 && x <= m.cbX + m.cbW + 6 && y >= m.padT && y <= m.padT + m.ph) {
+          const delta = e.deltaY < 0 ? -3 : 3;
+          sdr.maxDb = Math.max(sdr.minDb + 12, Math.min(-35, sdr.maxDb + delta));
+          sdr.autoRangeInit = true;
+          $('sdrMaxRange').value = sdr.maxDb; $('sdrMaxLbl').textContent = sdr.maxDb;
+          if (sdr.wf.length > 0) drawSdr();
+          return;
+        }
+        const frac = (x - m.padL) / m.pw;
+        if (frac < 0 || frac > 1) return;
+        const now = performance.now();
+        if (now - sdr.lastTuneMs < 140) return;
+        let curIdx = 0, bestDiff = 1e9;
+        STEP_LADDER_KHZ.forEach((s, i) => {
+          const d = Math.abs(s - sdr.stepKhz);
+          if (d < bestDiff) { bestDiff = d; curIdx = i; }
+        });
+        const nextIdx = e.deltaY < 0
+          ? Math.min(STEP_LADDER_KHZ.length - 1, curIdx + 1)
+          : Math.max(0, curIdx - 1);
+        const newStep = STEP_LADDER_KHZ[nextIdx];
+        if (newStep === sdr.stepKhz) return;
+        sdr.lastTuneMs = now;
+        const anchorKhz = sdr.startKhz + frac * (sdr.numBins - 1) * sdr.stepKhz;
+        const newStart = newStep >= 500
+          ? 2402000
+          : clampStartKhz(anchorKhz - frac * (sdr.numBins - 1) * newStep, newStep, sdr.numBins);
+        tuneSdr(newStart, newStep, Math.round(anchorKhz));
+      }, { passive: false });
+    }
+    attachSdrCanvasGestures(sdrSpec, true);
+    attachSdrCanvasGestures(sdrWf, false);
 
     function drawSdr() {
       const W = sdrSpec.width, H = sdrSpec.height;
@@ -742,44 +1172,75 @@
       const bx = (i) => padL + (i / Math.max(1, N - 1)) * pw;
       const dy = (dbm) => padT + ph - ((Math.max(sdr.minDb, Math.min(sdr.maxDb, dbm)) - sdr.minDb) / dbSpan) * ph;
 
+      // Non-destructive spur-corrected arrays
+      const corrLive = new Float32Array(N);
+      const corrAvg = new Float32Array(N);
+      const corrPeak = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const off = spurOffset(i);
+        corrLive[i] = Math.max(-100, sdr.bins[i] - off);
+        corrAvg[i] = Math.max(-100, sdr.avg[i] - off);
+        corrPeak[i] = Math.max(-100, sdr.peak[i] - off);
+      }
+
       // Deep SDR++ navy-black canvas
       sc.fillStyle = '#040712';
       sc.fillRect(0, 0, W, H);
 
-      // Subtle Wi-Fi Ch 1 / 6 / 11 band overlays when visible in current span
-      [
-        ['Ch 1', 2412, 'rgba(56,189,248,0.08)'],
-        ['Ch 6', 2437, 'rgba(74,222,128,0.08)'],
-        ['Ch 11', 2462, 'rgba(250,204,21,0.08)'],
-      ].forEach(([lbl, c, col]) => {
-        const x0 = Math.max(padL, fx(c - 10));
-        const x1 = Math.min(padL + pw, fx(c + 10));
-        if (x1 > x0 + 6) {
-          sc.fillStyle = col;
-          sc.fillRect(x0, padT, x1 - x0, ph);
-          if (c >= startMhz && c <= endMhz) {
-            const db = rmsBandDbmRange(sdr.avg, sdr.startKhz, sdr.stepKhz, c - 10, c + 10);
-            sc.fillStyle = '#94a3b8';
-            sc.font = '11px monospace';
-            sc.textAlign = 'center';
-            sc.fillText(`${lbl} (${db.toFixed(0)} dBm)`, fx(c), padT - 7);
+      // Subtle Wi-Fi Ch 1 / 6 / 11 band overlays
+      if (sdr.showWifi) {
+        [
+          ['Ch 1', 2412, 'rgba(56,189,248,0.08)'],
+          ['Ch 6', 2437, 'rgba(74,222,128,0.08)'],
+          ['Ch 11', 2462, 'rgba(250,204,21,0.08)'],
+        ].forEach(([lbl, c, col]) => {
+          const x0 = Math.max(padL, fx(c - 10));
+          const x1 = Math.min(padL + pw, fx(c + 10));
+          if (x1 > x0 + 6) {
+            sc.fillStyle = col;
+            sc.fillRect(x0, padT, x1 - x0, ph);
+            if (c >= startMhz && c <= endMhz) {
+              const db = rmsBandDbmRange(corrAvg, sdr.startKhz, sdr.stepKhz, c - 10, c + 10);
+              sc.fillStyle = '#94a3b8';
+              sc.font = '11px monospace';
+              sc.textAlign = 'center';
+              sc.fillText(`${lbl} (${db.toFixed(0)} dBm)`, fx(c), padT - 7);
+            }
+          }
+        });
+      }
+
+      // Zigbee 802.15.4 channel ticks (11..26)
+      if (sdr.showZigbee) {
+        sc.font = '9px monospace';
+        sc.textAlign = 'center';
+        for (let ch = 11; ch <= 26; ch++) {
+          const f = 2405 + (ch - 11) * 5;
+          if (f >= startMhz && f <= endMhz) {
+            const x = fx(f);
+            sc.strokeStyle = 'rgba(52,211,153,0.55)'; sc.lineWidth = 1;
+            sc.beginPath(); sc.moveTo(x, padT + ph - 14); sc.lineTo(x, padT + ph); sc.stroke();
+            sc.fillStyle = '#34d399';
+            sc.fillText(`Z${ch}`, x, padT + ph - 17);
           }
         }
-      });
+      }
 
       // BLE Advertising channel vertical markers (37 / 38 / 39)
-      [2402, 2426, 2480].forEach((f, idx) => {
-        if (f >= startMhz && f <= endMhz) {
-          const x = fx(f);
-          sc.strokeStyle = 'rgba(192,132,252,0.38)';
-          sc.lineWidth = 1;
-          sc.setLineDash([3, 3]);
-          sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
-          sc.setLineDash([]);
-          sc.fillStyle = '#d8b4fe'; sc.font = '10px monospace'; sc.textAlign = 'center';
-          sc.fillText(`BLE${37 + idx}`, x, padT + 12);
-        }
-      });
+      if (sdr.showBle) {
+        [2402, 2426, 2480].forEach((f, idx) => {
+          if (f >= startMhz && f <= endMhz) {
+            const x = fx(f);
+            sc.strokeStyle = 'rgba(192,132,252,0.38)';
+            sc.lineWidth = 1;
+            sc.setLineDash([3, 3]);
+            sc.beginPath(); sc.moveTo(x, padT); sc.lineTo(x, padT + ph); sc.stroke();
+            sc.setLineDash([]);
+            sc.fillStyle = '#d8b4fe'; sc.font = '10px monospace'; sc.textAlign = 'center';
+            sc.fillText(`BLE${37 + idx}`, x, padT + 12);
+          }
+        });
+      }
 
       // Horizontal dB graticule (auto-spaced every 5 or 10 dB)
       const dbStep = dbSpan <= 25 ? 5 : 10;
@@ -815,7 +1276,7 @@
       sc.fillStyle = grad;
       sc.beginPath();
       sc.moveTo(bx(0), padT + ph);
-      for (let i = 0; i < N; i++) sc.lineTo(bx(i), dy(sdr.avg[i]));
+      for (let i = 0; i < N; i++) sc.lineTo(bx(i), dy(corrAvg[i]));
       sc.lineTo(bx(N - 1), padT + ph);
       sc.closePath();
       sc.fill();
@@ -825,16 +1286,16 @@
         sc.fillStyle = 'rgba(250,204,21,0.09)';
         sc.beginPath();
         for (let i = 0; i < N; i++) {
-          const x = bx(i), y = dy(sdr.peak[i]);
+          const x = bx(i), y = dy(corrPeak[i]);
           i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
         }
-        for (let i = N - 1; i >= 0; i--) sc.lineTo(bx(i), dy(sdr.avg[i]));
+        for (let i = N - 1; i >= 0; i--) sc.lineTo(bx(i), dy(corrAvg[i]));
         sc.closePath(); sc.fill();
 
         sc.strokeStyle = 'rgba(250,204,21,0.82)'; sc.lineWidth = 1.25;
         sc.beginPath();
         for (let i = 0; i < N; i++) {
-          const x = bx(i), y = dy(sdr.peak[i]);
+          const x = bx(i), y = dy(corrPeak[i]);
           i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
         }
         sc.stroke();
@@ -844,21 +1305,21 @@
       sc.strokeStyle = 'rgba(0, 210, 255, 0.35)'; sc.lineWidth = 4.0;
       sc.beginPath();
       for (let i = 0; i < N; i++) {
-        const x = bx(i), y = dy(sdr.avg[i]);
+        const x = bx(i), y = dy(corrAvg[i]);
         i === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y);
       }
       sc.stroke();
       sc.strokeStyle = '#7dd3fc'; sc.lineWidth = 1.6;
       sc.stroke();
 
-      // Instantaneous live burst tips (subtle crisp highlights above RMS)
+      // Instantaneous live burst tips
       for (let i = 0; i < N; i++) {
-        if (sdr.bins[i] > sdr.avg[i] + 3.5) {
+        if (corrLive[i] > corrAvg[i] + 3.5) {
           const x = bx(i);
-          const [r, g, b] = mapColor(sdr.bins[i]);
+          const [r, g, b] = mapColor(corrLive[i]);
           sc.strokeStyle = `rgba(${r},${g},${b},0.65)`;
           sc.lineWidth = 1.5;
-          sc.beginPath(); sc.moveTo(x, dy(sdr.avg[i])); sc.lineTo(x, dy(sdr.bins[i])); sc.stroke();
+          sc.beginPath(); sc.moveTo(x, dy(corrAvg[i])); sc.lineTo(x, dy(corrLive[i])); sc.stroke();
         }
       }
 
@@ -872,7 +1333,7 @@
       sc.strokeStyle = 'rgba(148,163,184,0.35)';
       sc.strokeRect(cbX, padT, cbW, ph);
 
-      // Smooth ImageData GPU-interpolated Waterfall (zero blocky rectangles!)
+      // Smooth ImageData GPU-interpolated Waterfall (with spur baseline subtraction!)
       const WW = sdrWf.width, WH = sdrWf.height;
       wc.fillStyle = '#040712';
       wc.fillRect(0, 0, WW, WH);
@@ -884,6 +1345,7 @@
         }
         const data = wfImg.data;
         const rows = sdr.wf.length;
+        const useSpur = sdr.baselineEnabled && baselineMatches();
         for (let r = 0; r < WF_ROWS; r++) {
           const row = r < rows ? sdr.wf[r] : null;
           let p = r * N * 4;
@@ -893,7 +1355,8 @@
             }
           } else {
             for (let i = 0; i < N; i++, p += 4) {
-              const li = dbToLutIdx(row[i]) * 3;
+              const v = useSpur ? Math.max(-100, row[i] - sdr.baselineOffsets[i]) : row[i];
+              const li = dbToLutIdx(v) * 3;
               data[p] = palLut[li];
               data[p + 1] = palLut[li + 1];
               data[p + 2] = palLut[li + 2];
@@ -907,6 +1370,37 @@
         wc.drawImage(wfOff, 0, 0, N, WF_ROWS, padL, 6, pw, WH - 12);
       }
 
+      // Draw VFO center line + M1/M2 delta markers on both plots
+      const vfoMhz = sdr.vfoKhz / 1000;
+      if (vfoMhz >= startMhz && vfoMhz <= endMhz) {
+        const vx = fx(vfoMhz);
+        sc.strokeStyle = 'rgba(239,68,68,0.82)'; sc.lineWidth = 1.5;
+        sc.beginPath(); sc.moveTo(vx, padT); sc.lineTo(vx, padT + ph); sc.stroke();
+        wc.strokeStyle = 'rgba(239,68,68,0.48)'; wc.lineWidth = 1;
+        wc.beginPath(); wc.moveTo(vx, 6); wc.lineTo(vx, WH - 6); wc.stroke();
+      }
+      if (sdr.m1Mhz !== null && sdr.m2Mhz !== null) {
+        const lo = Math.max(startMhz, Math.min(sdr.m1Mhz, sdr.m2Mhz));
+        const hi = Math.min(endMhz, Math.max(sdr.m1Mhz, sdr.m2Mhz));
+        if (hi > lo) {
+          sc.fillStyle = 'rgba(244,114,182,0.09)';
+          sc.fillRect(fx(lo), padT, fx(hi) - fx(lo), ph);
+        }
+      }
+      [['M1', sdr.m1Mhz, '#fbbf24'], ['M2', sdr.m2Mhz, '#f472b6']].forEach(([tag, mf, col]) => {
+        if (mf !== null && mf >= startMhz && mf <= endMhz) {
+          const mx = fx(mf);
+          sc.strokeStyle = col; sc.lineWidth = 1.4;
+          sc.beginPath(); sc.moveTo(mx, padT); sc.lineTo(mx, padT + ph); sc.stroke();
+          wc.strokeStyle = col; wc.lineWidth = 1.1;
+          wc.beginPath(); wc.moveTo(mx, 6); wc.lineTo(mx, WH - 6); wc.stroke();
+          sc.fillStyle = col;
+          sc.fillRect(mx - 12, padT + 2, 24, 14);
+          sc.fillStyle = '#0a0f1a'; sc.font = 'bold 10px monospace'; sc.textAlign = 'center';
+          sc.fillText(tag, mx, padT + 12);
+        }
+      });
+
       // Synced VFO hover crosshair + SDR++ tooltip
       if (sdr.hoverBin >= 0 && sdr.hoverBin < N) {
         const fMhz = (sdr.startKhz + sdr.hoverBin * sdr.stepKhz) / 1000;
@@ -916,15 +1410,15 @@
         wc.strokeStyle = 'rgba(255,255,255,0.65)'; wc.lineWidth = 1;
         wc.beginPath(); wc.moveTo(x, 6); wc.lineTo(x, WH - 6); wc.stroke();
 
-        const tip = `${fMhz.toFixed(2)} MHz | Live ${sdr.bins[sdr.hoverBin].toFixed(1)} | Avg ${sdr.avg[sdr.hoverBin].toFixed(1)} | Peak ${sdr.peak[sdr.hoverBin].toFixed(1)} dBm`;
+        const tip = `${fMhz.toFixed(2)} MHz | Live ${corrLive[sdr.hoverBin].toFixed(1)} | Avg ${corrAvg[sdr.hoverBin].toFixed(1)} | Peak ${corrPeak[sdr.hoverBin].toFixed(1)} dBm`;
         sc.font = '11px monospace';
         const tw = sc.measureText(tip).width + 18;
         const tx = Math.max(padL + 4, Math.min(padL + pw - tw - 4, x - tw / 2));
         sc.fillStyle = 'rgba(4,7,18,0.92)';
-        sc.fillRect(tx, padT + 14, tw, 22);
-        sc.strokeStyle = '#38bdf8'; sc.strokeRect(tx, padT + 14, tw, 22);
+        sc.fillRect(tx, padT + 18, tw, 22);
+        sc.strokeStyle = '#38bdf8'; sc.strokeRect(tx, padT + 18, tw, 22);
         sc.fillStyle = '#e2e8f0'; sc.textAlign = 'center';
-        sc.fillText(tip, tx + tw / 2, padT + 29);
+        sc.fillText(tip, tx + tw / 2, padT + 33);
       }
     }
 
@@ -1268,8 +1762,11 @@
       sdr.paused = !sdr.paused;
       $('btnSdrPause').textContent = sdr.paused ? '▶ Resume' : '⏸ Pause';
     });
-    $('chkPeak').addEventListener('change', (e) => { sdr.showPeak = e.target.checked; });
+    $('chkPeak').addEventListener('change', (e) => { sdr.showPeak = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
     $('chkDecay').addEventListener('change', (e) => { sdr.peakDecay = e.target.checked; });
+    $('chkWifiBands').addEventListener('change', (e) => { sdr.showWifi = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
+    $('chkBleMarkers').addEventListener('change', (e) => { sdr.showBle = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
+    $('chkZigbeeBands').addEventListener('change', (e) => { sdr.showZigbee = e.target.checked; if (sdr.wf.length > 0) drawSdr(); });
     document.querySelectorAll('.pal-btn').forEach((b) => b.addEventListener('click', () => {
       sdr.palette = b.dataset.pal;
       rebuildPalLut();
@@ -1277,12 +1774,13 @@
       b.classList.add('active');
       if (sdr.wf.length > 0) drawSdr();
     }));
-    document.querySelectorAll('.span-btn').forEach((b) => b.addEventListener('click', () => {
-      const sk = Number(b.dataset.start);
-      const st = Number(b.dataset.step);
-      document.querySelectorAll('.span-btn').forEach((x) => x.classList.remove('active'));
+    document.querySelectorAll('.span-chip').forEach((b) => b.addEventListener('click', () => {
+      const step = Number(b.dataset.step);
+      const newSpan = (sdr.numBins - 1) * step;
+      const sk = step >= 500 ? 2402000 : clampStartKhz(sdr.vfoKhz - newSpan / 2, step, sdr.numBins);
+      document.querySelectorAll('.span-chip').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
-      client?.sdrTune(sk, st);
+      tuneSdr(sk, step, sdr.vfoKhz);
     }));
     document.querySelectorAll('.rbw-btn').forEach((b) => b.addEventListener('click', () => {
       const m = Number(b.dataset.rbw);
@@ -1290,6 +1788,77 @@
       b.classList.add('active');
       client?.sdrSetRbw(m);
     }));
+    $('btnCaptureBaseline').addEventListener('click', () => {
+      const src = sdr.avg;
+      const sorted = Array.from(src).sort((a, b) => a - b);
+      const floor = sorted[Math.floor(sorted.length * 0.3)] ?? -92;
+      sdr.baselineOffsets = new Float32Array(sdr.numBins);
+      for (let i = 0; i < sdr.numBins; i++) sdr.baselineOffsets[i] = Math.max(0, src[i] - floor);
+      sdr.baselineStartKhz = sdr.startKhz;
+      sdr.baselineStepKhz = sdr.stepKhz;
+      sdr.baselineEnabled = true;
+      updateBaselineUi();
+      if (sdr.wf.length > 0) drawSdr();
+    });
+    $('chkSpurSub').addEventListener('change', (e) => {
+      sdr.baselineEnabled = e.target.checked && baselineMatches();
+      updateBaselineUi();
+      if (sdr.wf.length > 0) drawSdr();
+    });
+    $('btnClearBaseline').addEventListener('click', () => {
+      sdr.baselineOffsets = null;
+      sdr.baselineEnabled = false;
+      updateBaselineUi();
+      if (sdr.wf.length > 0) drawSdr();
+    });
+    $('btnClickVfo').addEventListener('click', () => {
+      sdr.clickModeMarkers = false;
+      $('btnClickVfo').classList.add('active');
+      $('btnClickMarker').classList.remove('active');
+    });
+    $('btnClickMarker').addEventListener('click', () => {
+      sdr.clickModeMarkers = true;
+      $('btnClickMarker').classList.add('active');
+      $('btnClickVfo').classList.remove('active');
+    });
+    $('btnClearMarkers').addEventListener('click', () => {
+      sdr.m1Mhz = null; sdr.m2Mhz = null; sdr.nextIsM2 = false;
+      updateMarkersUi();
+      if (sdr.wf.length > 0) drawSdr();
+    });
+    $('btnSaveBm').addEventListener('click', () => {
+      const nm = ($('bmNameInput').value || '').trim() || `${(sdr.vfoKhz / 1000).toFixed(2)} MHz`;
+      sdr.customBookmarks.push({ name: nm, startKhz: sdr.startKhz, stepKhz: sdr.stepKhz, rbw: sdr.rbwMode, builtin: false });
+      saveCustomBookmarks(sdr.customBookmarks);
+      $('bmNameInput').value = '';
+      renderBookmarks();
+    });
+    $('btnExportCsv').addEventListener('click', () => {
+      let csv = 'freq_mhz,live_dbm,avg_dbm,peak_dbm,spur_offset_db\n';
+      for (let i = 0; i < sdr.numBins; i++) {
+        const fMhz = (sdr.startKhz + i * sdr.stepKhz) / 1000;
+        const off = spurOffset(i);
+        csv += `${fMhz.toFixed(3)},${Math.max(-100, sdr.bins[i] - off).toFixed(2)},${Math.max(-100, sdr.avg[i] - off).toFixed(2)},${Math.max(-100, sdr.peak[i] - off).toFixed(2)},${off.toFixed(2)}\n`;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = `tdongle_sdr_${Date.now()}.csv`;
+      a.click();
+    });
+    $('btnSavePng').addEventListener('click', () => {
+      const out = document.createElement('canvas');
+      out.width = sdrSpec.width;
+      out.height = sdrSpec.height + 6 + sdrWf.height;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#040712';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(sdrSpec, 0, 0);
+      ctx.drawImage(sdrWf, 0, sdrSpec.height + 6);
+      const a = document.createElement('a');
+      a.href = out.toDataURL('image/png');
+      a.download = `tdongle_sdr_${Date.now()}.png`;
+      a.click();
+    });
     $('sdrMinRange').addEventListener('input', (e) => {
       sdr.minDb = Number(e.target.value);
       if (sdr.maxDb < sdr.minDb + 12) {

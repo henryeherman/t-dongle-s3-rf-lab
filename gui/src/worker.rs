@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::proto::*;
 use crate::rpc_client::{detect_espressif_port, list_candidate_ports, RpcClient, DEFAULT_BAUD};
-use crate::sdr_view::{SdrState, MAX_SDR_WF_ROWS};
+use crate::sdr_view::{SdrState, SdrUiAction, MAX_SDR_WF_ROWS};
 use crate::tutor_overlay::TutorOverlayState;
 
 pub const MAX_WATERFALL_ROWS: usize = 120;
@@ -70,6 +70,8 @@ pub struct SharedState {
     pub tutor: TutorOverlayState,
     /// Snapshot of currently visible named UI regions for `--ctl regions`.
     pub ui_region_names: Vec<String>,
+    /// Queued SDR++ UI actions from `--ctl` (drained on the egui thread).
+    pub pending_sdr_actions: Vec<SdrUiAction>,
 }
 
 pub enum UiCommand {
